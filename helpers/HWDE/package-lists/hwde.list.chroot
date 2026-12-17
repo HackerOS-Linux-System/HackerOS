@@ -1,10 +1,10 @@
 # =====================================================================
 # HackerOS - edycja HWDE: pakiety DODATKOWE względem edycji Official
 # =====================================================================
-# Ten plik trafia do config/package-lists/hwde.list.chroot (build.lua,
+# Ten plik trafia do config/package-lists/hwde.list.chroot (build.wren,
 # step_hwde_pre_build -> copy_helper_dir("helpers/HWDE")). live-build
 # scala go z config/package-lists/live.list.chroot (lista Official, z
-# której build.lua usuwa składniki KDE Plasma), więc tu są wyłącznie
+# której build.wren usuwa składniki KDE Plasma), więc tu są wyłącznie
 # dodatki potrzebne HWDE.
 
 # --- kompozytor ---
