@@ -1,6 +1,6 @@
 name: Build HackerOS HWDE
 
-# Edycja HWDE = dokładnie ten sam build co Official (lua5.5 build.lua), ale z
+# Edycja HWDE = dokładnie ten sam build co Official (wren build.wren), ale z
 # flagą --hwde: zamiast KDE Plasma ISO dostaje środowisko HWDE na labwc.
 # HWDE można dostarczyć na dwa sposoby (parametr build_from_source):
 #   false (domyślnie) - gotowa binarka z wydania GitHub (wersja z packages/manifest.hk)
@@ -38,8 +38,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 240
     # Build w Debianie testing (forky) - ta sama baza co budowany system:
-    # aktualne live-build/debootstrap/klucze archiwum oraz lua5.5 i python3.13
-    # prosto z apt. --privileged jest potrzebne debootstrapowi/live-build
+    # aktualne live-build/debootstrap/klucze archiwum oraz python3.13
+    # prosto z apt (Wren budujemy z tools/wren/). --privileged jest potrzebne debootstrapowi/live-build
     # (mount, chroot). Katalogi hosta są montowane, żeby zwolnić miejsce na
     # dysku runnera (ISO + chroot zajmują kilkanaście GB).
     container:
@@ -82,17 +82,16 @@ jobs:
         run: |
           apt-get update
           apt-get install -y --no-install-recommends \
-            live-build debootstrap debian-archive-keyring lua5.5 \
+            live-build debootstrap debian-archive-keyring build-essential git python3 \
             squashfs-tools xorriso mtools dosfstools cpio rsync zip unzip \
             syslinux syslinux-common isolinux grub-pc-bin grub-efi-amd64-bin \
             gnupg apt-utils procps librsvg2-bin
-          # build.lua tworzy venv przez "python3.13" - ta sama wersja co w systemie docelowym
+          # build.wren tworzy venv przez "python3.13" - ta sama wersja co w systemie docelowym
           if ! apt-get install -y --no-install-recommends python3.13 python3.13-venv; then
             echo "::warning::python3.13 niedostępny w testing - używam python3 pod nazwą python3.13"
             apt-get install -y --no-install-recommends python3 python3-venv
             ln -sf "$(command -v python3)" /usr/local/bin/python3.13
           fi
-          lua5.5 -v
           lb --version || true
 
       - name: Narzędzia do budowania HWDE ze źródeł (Rust + biblioteki)
@@ -106,7 +105,11 @@ jobs:
           curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain stable
           echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
 
-      - name: Budowanie ISO (lua5.5 build.lua --hwde)
+      - name: Budowa i instalacja Wren (z łatką HackerOS)
+        # Oficjalny wren-cli nie umie uruchamiać poleceń - patrz tools/wren/.
+        run: bash tools/wren/install-wren.sh
+
+      - name: Budowanie ISO (wren build.wren --hwde)
         run: |
           ARGS="--hwde"
           if [ "$BUILD_FROM_SOURCE" = "true" ]; then
@@ -114,8 +117,8 @@ jobs:
           fi
           # puste HWDE_REF = domyślny branch; ustawione tylko jeśli podano
           [ -n "$HWDE_REF" ] || unset HWDE_REF
-          echo "Uruchamiam: lua5.5 build.lua $ARGS"
-          lua5.5 build.lua $ARGS
+          echo "Uruchamiam: wren build.wren $ARGS"
+          wren build.wren $ARGS
 
       - name: Wyszukanie zbudowanych obrazów ISO
         id: iso
@@ -139,7 +142,7 @@ jobs:
       - name: Wgranie artefaktu
         uses: actions/upload-artifact@v4
         with:
-          # Nazwa zgodna z test.lua: hackeros-v<wersja>-<edycja>
+          # Nazwa zgodna z test.wren: hackeros-v<wersja>-<edycja>
           name: HackerOS-V${{ steps.ver.outputs.version }}-HWDE
           path: outputs/
           if-no-files-found: error
