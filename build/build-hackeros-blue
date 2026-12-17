@@ -1,392 +1,312 @@
-#!/usr/bin/env lua5.5
+#!/usr/bin/env wren
+// POPRAWKA BLEDU: zamiast trzymac tu na sztywno numer tagu releasu (co
+// regularnie psulo sie przy kazdej nowej wersji hackeros-comp -- 404,
+// trzeba bylo recznie poprawiac ten plik za kazdym razem), pytamy GitHub
+// API o NAJNOWSZY release i szukamy w nim assetu o dokladnie podanej
+// nazwie. To samo API co poprawiony hook heroic-games-launcher; jesli
+// host przekazal GITHUB_TOKEN do srodowiska, korzystamy z niego (wyzszy
+// limit zapytan), ale dzialamy poprawnie rowniez bez niego.
+import "../lib/hk" for Hk
+import "os" for Process
 
-local function quote(s)
-    return "'" .. tostring(s):gsub("'", "'\\''") .. "'"
-end
+var download = Fn.new {|url, dest, allowFail|
 
-local function sh(cmd, allow_fail)
-    io.write("+ " .. cmd .. "\n")
-    local ok = os.execute(cmd)
-    if ok == true or ok == 0 then
-        return true
-    end
-    if allow_fail then
-        io.stderr:write("Ostrzeżenie: polecenie nie powiodło się (kontynuuję): " .. cmd .. "\n")
-        return false
-    end
-    io.stderr:write("Błąd: polecenie nie powiodło się: " .. cmd .. "\n")
-    os.exit(1)
-end
-
-local function download(url, dest, allow_fail)
-    sh("wget -q --show-progress -O " .. quote(dest) .. " " .. quote(url), allow_fail)
-end
-
-local function heading(text)
-    io.write("\n========================================================\n")
-    io.write("  " .. text .. "\n")
-    io.write("========================================================\n")
-end
-
-local function write_file(path, content)
-    local f = assert(io.open(path, "w"))
-    f:write(content)
-    f:close()
-end
-
--- POPRAWKA BLEDU: zamiast trzymac tu na sztywno numer tagu releasu (co
--- regularnie psulo sie przy kazdej nowej wersji hackeros-comp -- 404,
--- trzeba bylo recznie poprawiac ten plik za kazdym razem), pytamy GitHub
--- API o NAJNOWSZY release i szukamy w nim assetu o dokladnie podanej
--- nazwie. To samo API co poprawiony hook heroic-games-launcher; jesli
--- host przekazal GITHUB_TOKEN do srodowiska, korzystamy z niego (wyzszy
--- limit zapytan), ale dzialamy poprawnie rowniez bez niego.
-local function latest_release_asset_url(repo, asset_name)
-    local auth = ""
-    local token = os.getenv("GITHUB_TOKEN")
-    if token and token ~= "" then
-        auth = "-H " .. quote("Authorization: Bearer " .. token) .. " "
-    end
-    local api_url = "https://api.github.com/repos/" .. repo .. "/releases/latest"
-    local cmd = "curl -fsS " .. auth .. quote(api_url) ..
-        " | jq -r " .. quote('.assets[]? | select(.name == "' .. asset_name .. '") | .browser_download_url')
-    local handle = io.popen(cmd)
-    local url = handle and handle:read("*l") or nil
-    if handle then handle:close() end
-    if url == nil or url == "" or url == "null" then
-        io.stderr:write("Błąd: nie udało się znaleźć assetu '" .. asset_name ..
-            "' w najnowszym releasie " .. repo .. " (zapytanie do " .. api_url .. ")\n")
-        os.exit(1)
-    end
-    return url
-end
-
--- Skąd wziąć binarkę blue-environment - sterowane zmiennymi środowiskowymi
--- (ustawianymi np. przez .github/workflows/build-blue.yml, patrz tam):
---   BLUE_ENV_SOURCE  = "release" (domyślnie) albo "source"
---   BLUE_ENV_VERSION = tag releasu do pobrania, gdy BLUE_ENV_SOURCE=release
---                       ("latest" = najnowszy dostępny release, dynamicznie
---                       przez GitHub API - tak jak HACKEROS_COMP_URL niżej;
---                       domyślnie "v0.8", czyli dotychczasowe, na sztywno
---                       przypięte zachowanie tego skryptu)
---   BLUE_ENV_REF     = gałąź/tag/commit do zbudowania, gdy BLUE_ENV_SOURCE=source
---                       (domyślnie "main")
-local BLUE_ENV_SOURCE  = (os.getenv("BLUE_ENV_SOURCE") or "release"):lower()
-local BLUE_ENV_VERSION = os.getenv("BLUE_ENV_VERSION") or "v0.8"
-local BLUE_ENV_REF     = os.getenv("BLUE_ENV_REF") or "main"
-local BLUE_ENVIRONMENT_REPO = "HackerOS-Linux-System/Blue-Environment"
-
--- Domyślny display manager edycji Blue. Obsługiwane wartości:
---   "sddm"    (domyślnie) - patrz helpers/blue/hooks/normal/sddm-autologin.hook.chroot
---   "hdm"     - HackerOS Display Manager, patrz helpers/blue/hooks/normal/hdm.hook.chroot
---   "lightdm" - LightDM + lightdm-gtk-greeter, patrz helpers/blue/hooks/normal/lightdm.hook.chroot
---   "gdm"     - GDM (pakiet Debiana: gdm3), patrz helpers/blue/hooks/normal/gdm.hook.chroot
--- SDDM i HDM (o ile wybrano hdm) trafiają do obrazu ISO niezależnie od
--- wyboru (można ręcznie przełączyć się na inny po zainstalowaniu/uruchomieniu
--- systemu). LightDM i GDM są doinstalowywane WYŁĄCZNIE, gdy zostały wybrane
--- (patrz generowana lista pakietów blue-display-manager.list.chroot niżej -
--- GDM ciągnie za sobą spory kawałek stosu GNOME, więc nie ma sensu pakować
--- go do każdego obrazu). Ten wybór decyduje o tym, który z menedżerów hooki
--- włączą jako faktyczny display-manager przy starcie systemu (plik-znacznik
--- /etc/hackeros/blue-default-dm, odczytywany przez wszystkie hooki).
-local SUPPORTED_DMS = { "sddm", "hdm", "lightdm", "gdm" }
-local BLUE_DEFAULT_DM = (os.getenv("BLUE_DEFAULT_DM") or "sddm"):lower()
-do
-    local known = false
-    for _, name in ipairs(SUPPORTED_DMS) do
-        if name == BLUE_DEFAULT_DM then known = true end
-    end
-    if not known then
-        io.stderr:write("Błąd: nieznana wartość BLUE_DEFAULT_DM: '" .. BLUE_DEFAULT_DM ..
-            "' (oczekiwano: " .. table.concat(SUPPORTED_DMS, ", ") .. ")\n")
-        os.exit(1)
-    end
-end
-
--- Wariant interfejsu (UI) powłoki Blue Environment budowanej ze źródeł:
---   "default" - klasyczny pulpit (komputery) - dotychczasowe zachowanie,
---   "phones"  - interfejs dla telefonów (src/phones w repo Blue-Environment),
---   "tv"      - interfejs dla telewizorów (src/tv w repo Blue-Environment).
--- Dotyczy WYŁĄCZNIE BLUE_ENV_SOURCE=source - gotowa binarka z GitHub
--- Releases jest zawsze budowana z domyślnym UI.
-local BLUE_ENV_UI = (os.getenv("BLUE_ENV_UI") or "default"):lower()
-if BLUE_ENV_UI ~= "default" and BLUE_ENV_UI ~= "phones" and BLUE_ENV_UI ~= "tv" then
-    io.stderr:write("Błąd: nieznana wartość BLUE_ENV_UI: '" .. BLUE_ENV_UI ..
-        "' (oczekiwano: default, phones albo tv)\n")
-    os.exit(1)
-end
-if BLUE_ENV_UI ~= "default" and BLUE_ENV_SOURCE ~= "source" then
-    io.stderr:write("Błąd: BLUE_ENV_UI=" .. BLUE_ENV_UI .. " wymaga BLUE_ENV_SOURCE=source " ..
-        "(gotowe binarki z GitHub Releases mają zawsze domyślny interfejs komputerowy).\n")
-    os.exit(1)
-end
-
--- Katalogi docelowe
-local BLUE_DIR       = "config/includes.chroot_after_packages/usr/share/Blue-Environment"
-local WALLPAPER_DIR  = "config/includes.chroot_after_packages/usr/share/wallpapers"
-local BIN_DIR        = "config/includes.chroot_after_packages/usr/bin"
-
--- POPRAWKA: zamiast pobierać jedno wspólne archiwum .tar.gz (które trafiało
--- w miejsca releasów bez tej ścieżki i wywalało build), pobieramy każdą
--- binarkę osobno, bezpośrednio z jej właściwego, konkretnego releasu.
-local HACKEROS_COMP_URL = latest_release_asset_url("HackerOS-Linux-System/HackerOS-Comp", "hackeros-comp")
--- POPRAWKA: release v0.2 nie istnieje w HackerOS-Linux-System/HDM (404) - najnowszy
--- istniejący to v0.1 (zawiera hdm oraz hdm-greeter).
-local HDM_BASE       = "https://github.com/HackerOS-Linux-System/HDM/releases/download/v0.1"
-
--- Raw URL (blob/tree nie nadają się do pobierania bezpośrednio)
-local WALLPAPER_URL = "https://raw.githubusercontent.com/HackerOS-Linux-System/Blue-Environment/main/images/default.png"
-
--- Skrypty narzędziowe "blue" (CLI do zarządzania środowiskiem) oraz
--- "blue-dev" (CLI do budowania paczek .blue) - pobierane jako surowe pliki
--- z gałęzi main repo Blue-Environment (scripts/tools/) prosto do /usr/bin.
-local BLUE_TOOLS_BASE = "https://raw.githubusercontent.com/HackerOS-Linux-System/Blue-Environment/main/scripts/tools"
-
---------------------------------------------------------------------------
--- 1. Kopiujemy zawartość helpers/blue/* do config/
---------------------------------------------------------------------------
-sh("mkdir -p config")
-sh("cp -r helpers/blue/. config/")
-
---------------------------------------------------------------------------
--- 2. Tworzymy potrzebne katalogi
---------------------------------------------------------------------------
-sh("mkdir -p " .. quote(BLUE_DIR))
-sh("mkdir -p " .. quote(WALLPAPER_DIR))
-sh("mkdir -p " .. quote(BIN_DIR))
-
---------------------------------------------------------------------------
--- 2a. Zapisujemy wybrany domyślny display manager do pliku-znacznika,
---     który hdm.hook.chroot oraz sddm-autologin.hook.chroot odczytują
---     w chroocie przy starcie systemu (patrz BLUE_DEFAULT_DM wyżej).
---------------------------------------------------------------------------
-do
-    local marker_dir = "config/includes.chroot_after_packages/etc/hackeros"
-    sh("mkdir -p " .. quote(marker_dir))
-    write_file(marker_dir .. "/blue-default-dm", BLUE_DEFAULT_DM .. "\n")
-    heading("Domyślny display manager edycji Blue: " .. BLUE_DEFAULT_DM)
-end
-
---------------------------------------------------------------------------
--- 2b. Pakiety wybranego display managera.
---     sddm jest już na liście helpers/blue/package-lists/live.list.chroot
---     (zawsze), a HDM to binarki pobierane niżej - więc generujemy
---     dodatkową listę pakietów TYLKO dla lightdm i gdm. live-build łączy
---     wszystkie pliki *.list.chroot z config/package-lists/.
---------------------------------------------------------------------------
-do
-    local DM_PACKAGES = {
-        -- lightdm-gtk-greeter: bez greetera LightDM nie ma czym narysować
-        -- ekranu logowania (Debian daje go tylko jako Recommends).
-        lightdm = { "lightdm", "lightdm-gtk-greeter", "accountsservice" },
-        -- gdm3: nazwa pakietu Debiana. Greeter GDM działa na gnome-shell,
-        -- a Debian wskazuje go tylko jako Recommends - dopisujemy jawnie, żeby
-        -- ekran logowania nie startował "na ślepo". accountsservice trzyma
-        -- wybraną sesję użytkownika (patrz gdm.hook.chroot).
-        gdm     = { "gdm3", "gnome-shell", "gnome-session-bin", "accountsservice" },
-    }
-    local pkgs = DM_PACKAGES[BLUE_DEFAULT_DM]
-    if pkgs then
-        sh("mkdir -p config/package-lists")
-        write_file("config/package-lists/blue-display-manager.list.chroot",
-            "# Wygenerowane przez build/build-hackeros-blue (BLUE_DEFAULT_DM=" .. BLUE_DEFAULT_DM .. ")\n" ..
-            table.concat(pkgs, "\n") .. "\n")
-        heading("Dodatkowe pakiety display managera (" .. BLUE_DEFAULT_DM .. "): " .. table.concat(pkgs, " "))
-    end
-end
-
---------------------------------------------------------------------------
--- FUNKCJE: pozyskanie binarki blue-environment (source vs release)
---------------------------------------------------------------------------
-
--- Buduje blue-environment ze źródeł (git clone + npm + cargo/Tauri) i
--- kopiuje gotową binarkę do "dest". Wymaga npm/node oraz Rust/cargo (plus
--- systemowych nagłówków webkit2gtk/Tauri) już zainstalowanych na
--- runnerze/hoście - patrz .github/workflows/build-blue.yml, który
--- instaluje je WYŁĄCZNIE gdy wybrano tryb "source".
-local function build_blue_environment_from_source(dest)
-    heading("Budowanie blue-environment ze źródeł (ref: " .. BLUE_ENV_REF .. ")")
-
-    local src = "/tmp/blue-environment-src"
-    sh("rm -rf " .. quote(src))
-    -- "--no-checkout" + "git fetch"/"git checkout FETCH_HEAD" zamiast
-    -- "git clone --branch", żeby BLUE_ENV_REF mogło być zarówno gałęzią,
-    -- tagiem, jak i "gołym" (surowym) SHA commita.
-    sh("git clone --no-checkout https://github.com/" .. BLUE_ENVIRONMENT_REPO .. ".git " .. quote(src))
-    sh("cd " .. quote(src) .. " && git fetch --depth 1 origin " .. quote(BLUE_ENV_REF) ..
-        " && git checkout FETCH_HEAD")
-
-    -- Wariant UI (default/phones/tv): dla phones/tv sprawdzamy, czy wskazany
-    -- ref repo Blue-Environment w ogóle zawiera odpowiedni katalog z kodem
-    -- (src/phones, src/tv) - starsze commity go nie mają, a bez tej kontroli
-    -- build po cichu skończyłby się zwykłym, komputerowym interfejsem.
-    if BLUE_ENV_UI ~= "default" then
-        sh("test -d " .. quote(src .. "/src/" .. BLUE_ENV_UI) .. " || (echo 'Błąd: ref " ..
-            BLUE_ENV_REF .. " repozytorium Blue-Environment nie zawiera katalogu src/" ..
-            BLUE_ENV_UI .. " (interfejs " .. BLUE_ENV_UI .. " nie jest w nim dostępny).' >&2 && exit 1)")
-        heading("Wariant interfejsu Blue Environment: " .. BLUE_ENV_UI)
-    end
-
-    sh("cd " .. quote(src) .. " && npm install")
-
-    -- Mirror "beforeBuildCommand" z tauri.conf.json tego repo (npm run
-    -- build:tauri i tak to robi, ale kopiujemy jawnie na wypadek, gdyby
-    -- danej wersji tego brakowało).
-    sh("mkdir -p " .. quote(src .. "/src-tauri/icons"))
-    sh("cp " .. quote(src .. "/images/icon.png") .. " " .. quote(src .. "/src-tauri/icons/icon.png"), true)
-
-    -- VITE_BLUE_UI wybiera, którą powłokę (src/main.ts -> default, src/phones,
-    -- src/tv) Vite wkompiluje do frontendu - patrz vite.config.ts w repo
-    -- Blue-Environment. "default" jest tym samym, co brak zmiennej.
-    sh("cd " .. quote(src) .. " && VITE_BLUE_UI=" .. quote(BLUE_ENV_UI) .. " npm run build:tauri")
-
-    -- Binarka ląduje w target/ w KORZENIU workspace'a (src-tauri jest
-    -- członkiem głównego Cargo.toml [workspace]), NIE w src-tauri/target -
-    -- patrz analogiczny komentarz w .github/workflows/build.yml repo
-    -- Blue-Environment.
-    local built_bin = src .. "/target/release/blue-environment"
-    sh("test -f " .. quote(built_bin) .. " || (echo 'Błąd: nie znaleziono " ..
-        built_bin .. " po npm run build:tauri' >&2 && exit 1)")
-
-    sh("cp " .. quote(built_bin) .. " " .. quote(dest))
-end
-
--- Pobiera gotową binarkę blue-environment z GitHub Releases i zapisuje ją
--- do "dest". BLUE_ENV_VERSION == "latest" pyta GitHub API o najnowszy
--- release (jak HACKEROS_COMP_URL powyżej); w przeciwnym razie pobiera z
--- konkretnego, wskazanego tagu (domyślnie "v0.8" - dotychczasowe
--- zachowanie tego skryptu, sprzed dodania wyboru source/release).
-local function download_blue_environment_release(dest)
-    local url
-    if BLUE_ENV_VERSION == "latest" then
-        url = latest_release_asset_url(BLUE_ENVIRONMENT_REPO, "blue-environment")
-    else
-        url = "https://github.com/" .. BLUE_ENVIRONMENT_REPO ..
-            "/releases/download/" .. BLUE_ENV_VERSION .. "/blue-environment"
-    end
-    heading("Pobieranie blue-environment z GitHub Releases (" .. BLUE_ENV_VERSION .. ")")
-    download(url, dest)
-end
-
---------------------------------------------------------------------------
--- 3. Pozyskujemy binarkę blue-environment do /usr/share/Blue-Environment
---    (source albo release - patrz BLUE_ENV_SOURCE na górze pliku)
---------------------------------------------------------------------------
-do
-    local dest = BLUE_DIR .. "/blue-environment"
-    if BLUE_ENV_SOURCE == "source" then
-        build_blue_environment_from_source(dest)
-    elseif BLUE_ENV_SOURCE == "release" then
-        download_blue_environment_release(dest)
-    else
-        io.stderr:write("Błąd: nieznana wartość BLUE_ENV_SOURCE: '" .. BLUE_ENV_SOURCE ..
-            "' (oczekiwano 'source' albo 'release')\n")
-        os.exit(1)
-    end
-    sh("chmod a+x " .. quote(dest))
-end
-
---------------------------------------------------------------------------
--- 4. Pobieramy domyślną tapetę (best-effort - nie przerywamy builda, jeśli
---    ten konkretny plik akurat zniknął/zmienił ścieżkę w repo Blue-Environment;
---    tapeta jest kosmetyczna, w przeciwieństwie do samego środowiska).
---------------------------------------------------------------------------
-download(WALLPAPER_URL, WALLPAPER_DIR .. "/default.png", true)
-
---------------------------------------------------------------------------
--- 5. Pobieramy hackeros-comp do /usr/bin
---------------------------------------------------------------------------
-do
-    local dest = BIN_DIR .. "/hackeros-comp"
-    download(HACKEROS_COMP_URL, dest)
-    sh("chmod a+x " .. quote(dest))
-end
-
---------------------------------------------------------------------------
--- 5a. Pobieramy skrypty "blue" i "blue-dev" do /usr/bin
---------------------------------------------------------------------------
--- Oba są skryptami Lua (shebang: "lua" oraz "lua5.5"), więc w obrazie musi
--- być pakiet lua5.5 (jest w helpers/blue/package-lists/live.list.chroot);
--- blue-dev dodatkowo wywołuje zstd/tar/sha256sum (zstd dodany do tej samej
--- listy pakietów). Pobieranie jest twarde (bez allow_fail) - brak któregoś
--- z tych plików przerywa build, tak jak w przypadku hackeros-comp.
-do
-    heading("Pobieranie blue i blue-dev do /usr/bin")
-    for _, name in ipairs({ "blue", "blue-dev" }) do
-        local dest = BIN_DIR .. "/" .. name
-        download(BLUE_TOOLS_BASE .. "/" .. name, dest)
-        sh("chmod a+x " .. quote(dest))
-    end
-end
-
---------------------------------------------------------------------------
--- 6. Display manager: pobranie HDM (tylko hdm) + sprzątanie plików
---    NIEWYBRANYCH menedżerów z drzewa ISO.
---------------------------------------------------------------------------
--- POPRAWKA: wcześniej binarki HDM były pobierane ZAWSZE, więc przy wyborze
--- sddm build i tak próbował ściągnąć hdm (i wywalał się na 404). Teraz:
---   * hdm     -> pobieramy hdm + hdm-greeter do /usr/bin,
---   * pozostałe -> nic nie pobieramy, a pliki HDM skopiowane z helpers/blue
---                  (hdm.service, /etc/hdm) usuwamy z drzewa ISO, żeby nie
---                  zostawiać w obrazie jednostki wskazującej na nieistniejący
---                  /usr/bin/hdm (która ma Alias=display-manager.service).
--- Analogicznie usuwamy hooki i konfigurację lightdm/gdm, gdy wybrano inny
--- menedżer - hooki i tak same się pomijają (patrz plik-znacznik), ale
--- konfiguracja w /etc/lightdm albo /etc/gdm3 bez zainstalowanego pakietu
--- byłaby tylko śmieciem w obrazie.
-local DM_FILES = {
-    hdm = {
-        "config/includes.chroot_after_packages/etc/systemd/system/hdm.service",
-        "config/includes.chroot_after_packages/etc/hdm",
-        "config/hooks/normal/hdm.hook.chroot",
-    },
-    lightdm = {
-        "config/includes.chroot_after_packages/etc/lightdm",
-        "config/hooks/normal/lightdm.hook.chroot",
-    },
-    gdm = {
-        "config/includes.chroot_after_packages/etc/gdm3",
-        "config/hooks/normal/gdm.hook.chroot",
-    },
+  Hk.sh("wget -q --show-progress -O " + Hk.quote(dest) + " " + Hk.quote(url), allowFail)
+}
+var heading = Fn.new {|text|
+  var bar = "========================================================"
+  System.write("\n" + bar + "\n  " + text + "\n" + bar + "\n")
+}
+var writeFile = Fn.new {|path, content|
+  if (!Hk.write(path, content)) Hk.die("Błąd: nie można zapisać: " + path + "\n")
+}
+var latestAsset = Fn.new {|repo, asset|
+  var auth = ""
+  var token = Hk.env("GITHUB_TOKEN", "")
+  if (token != "") auth = "-H " + Hk.quote("Authorization: Bearer " + token) + " "
+  var api = "https://api.github.com/repos/" + repo + "/releases/latest"
+  var cmd = "curl -fsS " + auth + Hk.quote(api) + " | jq -r " +
+      Hk.quote(".assets[]? | select(.name == \"" + asset + "\") | .browser_download_url")
+  var url = Process.capture(cmd).split("\n")[0]
+  if (url == "" || url == "null") {
+    Hk.die("Błąd: nie udało się znaleźć assetu '" + asset + "' w najnowszym releasie " + repo +
+           " (zapytanie do " + api + ")\n")
+  }
+  return url
 }
 
-if BLUE_DEFAULT_DM == "hdm" then
-    for _, name in ipairs({ "hdm", "hdm-greeter" }) do
-        local dest = BIN_DIR .. "/" .. name
-        download(HDM_BASE .. "/" .. name, dest)
-        sh("chmod a+x " .. quote(dest))
-    end
-end
+// Skąd wziąć binarkę blue-environment - sterowane zmiennymi środowiskowymi
+// (ustawianymi np. przez .github/workflows/build-blue.yml, patrz tam):
+//   BLUE_ENV_SOURCE  = "release" (domyślnie) albo "source"
+//   BLUE_ENV_VERSION = tag releasu do pobrania, gdy BLUE_ENV_SOURCE=release
+//                       ("latest" = najnowszy dostępny release, dynamicznie
+//                       przez GitHub API - tak jak HACKEROS_COMP_URL niżej;
+//                       domyślnie "v0.8", czyli dotychczasowe, na sztywno
+//                       przypięte zachowanie tego skryptu)
+//   BLUE_ENV_REF     = gałąź/tag/commit do zbudowania, gdy BLUE_ENV_SOURCE=source
+//                       (domyślnie "main")
+var SOURCE = Hk.lower(Hk.env("BLUE_ENV_SOURCE", "release"))
+var VERSION = Hk.env("BLUE_ENV_VERSION", "v0.8")
+var REF = Hk.env("BLUE_ENV_REF", "main")
+var REPO = "HackerOS-Linux-System/Blue-Environment"
 
-for dm, paths in pairs(DM_FILES) do
-    if dm ~= BLUE_DEFAULT_DM then
-        heading("Wybrano " .. BLUE_DEFAULT_DM .. " - usuwam pliki " .. dm .. " z drzewa ISO")
-        for _, path in ipairs(paths) do
-            sh("rm -rf " .. quote(path))
-        end
-    end
-end
+// Domyślny display manager edycji Blue. Obsługiwane wartości:
+//   "sddm"    (domyślnie) - patrz helpers/blue/hooks/normal/sddm-autologin.hook.chroot
+//   "hdm"     - HackerOS Display Manager, patrz helpers/blue/hooks/normal/hdm.hook.chroot
+//   "lightdm" - LightDM + lightdm-gtk-greeter, patrz helpers/blue/hooks/normal/lightdm.hook.chroot
+//   "gdm"     - GDM (pakiet Debiana: gdm3), patrz helpers/blue/hooks/normal/gdm.hook.chroot
+// SDDM i HDM (o ile wybrano hdm) trafiają do obrazu ISO niezależnie od
+// wyboru (można ręcznie przełączyć się na inny po zainstalowaniu/uruchomieniu
+// systemu). LightDM i GDM są doinstalowywane WYŁĄCZNIE, gdy zostały wybrane
+// (patrz generowana lista pakietów blue-display-manager.list.chroot niżej -
+// GDM ciągnie za sobą spory kawałek stosu GNOME, więc nie ma sensu pakować
+// go do każdego obrazu). Ten wybór decyduje o tym, który z menedżerów hooki
+// włączą jako faktyczny display-manager przy starcie systemu (plik-znacznik
+// /etc/hackeros/blue-default-dm, odczytywany przez wszystkie hooki).
+var SUPPORTED_DMS = ["sddm", "hdm", "lightdm", "gdm"]
+var DM = Hk.lower(Hk.env("BLUE_DEFAULT_DM", "sddm"))
+if (!SUPPORTED_DMS.contains(DM)) {
+  Hk.die("Błąd: nieznana wartość BLUE_DEFAULT_DM: '" + DM + "' (oczekiwano: " + SUPPORTED_DMS.join(", ") + ")\n")
+}
 
---------------------------------------------------------------------------
--- Dalej: właściwy build live-build
---------------------------------------------------------------------------
+// Wariant interfejsu (UI) powłoki Blue Environment budowanej ze źródeł:
+//   "default" - klasyczny pulpit (komputery) - dotychczasowe zachowanie,
+//   "phones"  - interfejs dla telefonów (src/phones w repo Blue-Environment),
+//   "tv"      - interfejs dla telewizorów (src/tv w repo Blue-Environment).
+// Dotyczy WYŁĄCZNIE BLUE_ENV_SOURCE=source - gotowa binarka z GitHub
+// Releases jest zawsze budowana z domyślnym UI.
+var UI = Hk.lower(Hk.env("BLUE_ENV_UI", "default"))
+if (UI != "default" && UI != "phones" && UI != "tv") {
+  Hk.die("Błąd: nieznana wartość BLUE_ENV_UI: '" + UI + "' (oczekiwano: default, phones albo tv)\n")
+}
+if (UI != "default" && SOURCE != "source") {
+  Hk.die("Błąd: BLUE_ENV_UI=" + UI + " wymaga BLUE_ENV_SOURCE=source " +
+         "(gotowe binarki z GitHub Releases mają zawsze domyślny interfejs komputerowy).\n")
+}
 
--- Debootstrap nie zna jeszcze "forky" jako takiego - podpinamy go pod skrypt "sid"
-sh("sudo ln -sf /usr/share/debootstrap/scripts/sid /usr/share/debootstrap/scripts/forky")
+// Katalogi docelowe
+var BLUE_DIR = "config/includes.chroot_after_packages/usr/share/Blue-Environment"
+var WALLPAPER_DIR = "config/includes.chroot_after_packages/usr/share/wallpapers"
+var BIN_DIR = "config/includes.chroot_after_packages/usr/bin"
 
--- Czyścimy poprzednie buildy
-sh("sudo lb clean --purge")
+// POPRAWKA: zamiast pobierać jedno wspólne archiwum .tar.gz (które trafiało
+// w miejsca releasów bez tej ścieżki i wywalało build), pobieramy każdą
+// binarkę osobno, bezpośrednio z jej właściwego, konkretnego releasu.
+var COMP_URL = latestAsset.call("HackerOS-Linux-System/HackerOS-Comp", "hackeros-comp")
+// POPRAWKA: release v0.2 nie istnieje w HackerOS-Linux-System/HDM (404) - najnowszy
+// istniejący to v0.1 (zawiera hdm oraz hdm-greeter).
+var HDM_BASE = "https://github.com/HackerOS-Linux-System/HDM/releases/download/v0.1"
+// Raw URL (blob/tree nie nadają się do pobierania bezpośrednio)
+// Skrypty narzędziowe "blue" (CLI do zarządzania środowiskiem) oraz
+// "blue-dev" (CLI do budowania paczek .blue) - pobierane jako surowe pliki
+// z gałęzi main repo Blue-Environment (scripts/tools/) prosto do /usr/bin.
+var WALLPAPER_URL = "https://raw.githubusercontent.com/HackerOS-Linux-System/Blue-Environment/main/images/default.png"
+var TOOLS_BASE = "https://raw.githubusercontent.com/HackerOS-Linux-System/Blue-Environment/main/scripts/tools"
 
--- Konfiguracja live-build z firmware i repo non-free-firmware
-sh(
-    "lb config " ..
-    "--distribution forky " ..
-    "--architectures amd64 " ..
-    '--apt-options "--allow-unauthenticated --yes" ' ..
-    "--firmware-chroot true " ..
-    "--security false " ..
-    '--debootstrap-options "--include=gnupg"'
-)
+//------------------------------------------------------------------------
+// 1. Kopiujemy zawartość helpers/blue/* do config/
+//------------------------------------------------------------------------
+//------------------------------------------------------------------------
+// 2. Tworzymy potrzebne katalogi
+//------------------------------------------------------------------------
+Hk.sh("mkdir -p config")
+Hk.sh("cp -r helpers/blue/. config/")
+Hk.sh("mkdir -p " + Hk.quote(BLUE_DIR))
+Hk.sh("mkdir -p " + Hk.quote(WALLPAPER_DIR))
+Hk.sh("mkdir -p " + Hk.quote(BIN_DIR))
 
--- Budowa obrazu
-sh("sudo lb build")
+var markerDir = "config/includes.chroot_after_packages/etc/hackeros"
+Hk.sh("mkdir -p " + Hk.quote(markerDir))
+writeFile.call(markerDir + "/blue-default-dm", DM + "\n")
+heading.call("Domyślny display manager edycji Blue: " + DM)
+
+var DM_PACKAGES = {
+  //------------------------------------------------------------------------
+  // 2a. Zapisujemy wybrany domyślny display manager do pliku-znacznika,
+  //     który hdm.hook.chroot oraz sddm-autologin.hook.chroot odczytują
+  //     w chroocie przy starcie systemu (patrz BLUE_DEFAULT_DM wyżej).
+  //------------------------------------------------------------------------
+
+  //------------------------------------------------------------------------
+  // 2b. Pakiety wybranego display managera.
+  //     sddm jest już na liście helpers/blue/package-lists/live.list.chroot
+  //     (zawsze), a HDM to binarki pobierane niżej - więc generujemy
+  //     dodatkową listę pakietów TYLKO dla lightdm i gdm. live-build łączy
+  //     wszystkie pliki *.list.chroot z config/package-lists/.
+  //------------------------------------------------------------------------
+
+  // lightdm-gtk-greeter: bez greetera LightDM nie ma czym narysować
+  // ekranu logowania (Debian daje go tylko jako Recommends).
+  "lightdm": ["lightdm", "lightdm-gtk-greeter", "accountsservice"],
+  // gdm3: nazwa pakietu Debiana. Greeter GDM działa na gnome-shell,
+  // a Debian wskazuje go tylko jako Recommends - dopisujemy jawnie, żeby
+  // ekran logowania nie startował "na ślepo". accountsservice trzyma
+  // wybraną sesję użytkownika (patrz gdm.hook.chroot).
+  "gdm": ["gdm3", "gnome-shell", "gnome-session-bin", "accountsservice"]
+}
+var pkgs = DM_PACKAGES[DM]
+if (pkgs != null) {
+  Hk.sh("mkdir -p config/package-lists")
+  writeFile.call("config/package-lists/blue-display-manager.list.chroot",
+      "# Wygenerowane przez build/build-hackeros-blue (BLUE_DEFAULT_DM=" + DM + ")\n" + pkgs.join("\n") + "\n")
+  heading.call("Dodatkowe pakiety display managera (" + DM + "): " + pkgs.join(" "))
+}
+
+var buildFromSource = Fn.new {|dest|
+  heading.call("Budowanie blue-environment ze źródeł (ref: " + REF + ")")
+  var src = "/tmp/blue-environment-src"
+  Hk.sh("rm -rf " + Hk.quote(src))
+  //------------------------------------------------------------------------
+  // FUNKCJE: pozyskanie binarki blue-environment (source vs release)
+  //------------------------------------------------------------------------
+
+  // Buduje blue-environment ze źródeł (git clone + npm + cargo/Tauri) i
+  // kopiuje gotową binarkę do "dest". Wymaga npm/node oraz Rust/cargo (plus
+  // systemowych nagłówków webkit2gtk/Tauri) już zainstalowanych na
+  // runnerze/hoście - patrz .github/workflows/build-blue.yml, który
+  // instaluje je WYŁĄCZNIE gdy wybrano tryb "source".
+
+  // "--no-checkout" + "git fetch"/"git checkout FETCH_HEAD" zamiast
+  // "git clone --branch", żeby BLUE_ENV_REF mogło być zarówno gałęzią,
+  // tagiem, jak i "gołym" (surowym) SHA commita.
+  Hk.sh("git clone --no-checkout https://github.com/" + REPO + ".git " + Hk.quote(src))
+  Hk.sh("cd " + Hk.quote(src) + " && git fetch --depth 1 origin " + Hk.quote(REF) + " && git checkout FETCH_HEAD")
+  if (UI != "default") {
+    Hk.sh("test -d " + Hk.quote(src + "/src/" + UI) + " || (echo 'Błąd: ref " + REF +
+          " repozytorium Blue-Environment nie zawiera katalogu src/" + UI + " (interfejs " + UI +
+          " nie jest w nim dostępny).' >&2 && exit 1)")
+    heading.call("Wariant interfejsu Blue Environment: " + UI)
+  }
+  Hk.sh("cd " + Hk.quote(src) + " && npm install")
+  // Wariant UI (default/phones/tv): dla phones/tv sprawdzamy, czy wskazany
+  // ref repo Blue-Environment w ogóle zawiera odpowiedni katalog z kodem
+  // (src/phones, src/tv) - starsze commity go nie mają, a bez tej kontroli
+  // build po cichu skończyłby się zwykłym, komputerowym interfejsem.
+
+  // Mirror "beforeBuildCommand" z tauri.conf.json tego repo (npm run
+  // build:tauri i tak to robi, ale kopiujemy jawnie na wypadek, gdyby
+  // danej wersji tego brakowało).
+  // VITE_BLUE_UI wybiera, którą powłokę (src/main.ts -> default, src/phones,
+  // src/tv) Vite wkompiluje do frontendu - patrz vite.config.ts w repo
+  // Blue-Environment. "default" jest tym samym, co brak zmiennej.
+  Hk.sh("mkdir -p " + Hk.quote(src + "/src-tauri/icons"))
+  Hk.sh("cp " + Hk.quote(src + "/images/icon.png") + " " + Hk.quote(src + "/src-tauri/icons/icon.png"), true)
+  Hk.sh("cd " + Hk.quote(src) + " && VITE_BLUE_UI=" + Hk.quote(UI) + " npm run build:tauri")
+  // Binarka ląduje w target/ w KORZENIU workspace'a (src-tauri jest
+  // członkiem głównego Cargo.toml [workspace]), NIE w src-tauri/target -
+  // patrz analogiczny komentarz w .github/workflows/build.yml repo
+  // Blue-Environment.
+  var bin = src + "/target/release/blue-environment"
+  Hk.sh("test -f " + Hk.quote(bin) + " || (echo 'Błąd: nie znaleziono " + bin +
+        " po npm run build:tauri' >&2 && exit 1)")
+  Hk.sh("cp " + Hk.quote(bin) + " " + Hk.quote(dest))
+}
+
+var envDest = BLUE_DIR + "/blue-environment"
+if (SOURCE == "source") {
+  buildFromSource.call(envDest)
+} else if (SOURCE == "release") {
+  var url = VERSION == "latest" ? latestAsset.call(REPO, "blue-environment") :
+      "https://github.com/" + REPO + "/releases/download/" + VERSION + "/blue-environment"
+  heading.call("Pobieranie blue-environment z GitHub Releases (" + VERSION + ")")
+  download.call(url, envDest, false)
+} else {
+  Hk.die("Błąd: nieznana wartość BLUE_ENV_SOURCE: '" + SOURCE + "' (oczekiwano 'source' albo 'release')\n")
+}
+Hk.sh("chmod a+x " + Hk.quote(envDest))
+
+// Pobiera gotową binarkę blue-environment z GitHub Releases i zapisuje ją
+// do "dest". BLUE_ENV_VERSION == "latest" pyta GitHub API o najnowszy
+// release (jak HACKEROS_COMP_URL powyżej); w przeciwnym razie pobiera z
+// konkretnego, wskazanego tagu (domyślnie "v0.8" - dotychczasowe
+// zachowanie tego skryptu, sprzed dodania wyboru source/release).
+
+//------------------------------------------------------------------------
+// 3. Pozyskujemy binarkę blue-environment do /usr/share/Blue-Environment
+//    (source albo release - patrz BLUE_ENV_SOURCE na górze pliku)
+//------------------------------------------------------------------------
+
+//------------------------------------------------------------------------
+// 4. Pobieramy domyślną tapetę (best-effort - nie przerywamy builda, jeśli
+//    ten konkretny plik akurat zniknął/zmienił ścieżkę w repo Blue-Environment;
+//    tapeta jest kosmetyczna, w przeciwieństwie do samego środowiska).
+//------------------------------------------------------------------------
+download.call(WALLPAPER_URL, WALLPAPER_DIR + "/default.png", true)
+
+var compDest = BIN_DIR + "/hackeros-comp"
+download.call(COMP_URL, compDest, false)
+Hk.sh("chmod a+x " + Hk.quote(compDest))
+
+heading.call("Pobieranie blue i blue-dev do /usr/bin")
+for (name in ["blue", "blue-dev"]) {
+  var dest = BIN_DIR + "/" + name
+  download.call(TOOLS_BASE + "/" + name, dest, false)
+  Hk.sh("chmod a+x " + Hk.quote(dest))
+}
+
+//------------------------------------------------------------------------
+// 5. Pobieramy hackeros-comp do /usr/bin
+//------------------------------------------------------------------------
+
+//------------------------------------------------------------------------
+// 5a. Pobieramy skrypty "blue" i "blue-dev" do /usr/bin
+//------------------------------------------------------------------------
+// Oba są skryptami Lua (shebang: "lua" oraz "lua5.5"), więc w obrazie musi
+// być pakiet lua5.5 (jest w helpers/blue/package-lists/live.list.chroot);
+// blue-dev dodatkowo wywołuje zstd/tar/sha256sum (zstd dodany do tej samej
+// listy pakietów). Pobieranie jest twarde (bez allow_fail) - brak któregoś
+// z tych plików przerywa build, tak jak w przypadku hackeros-comp.
+
+//------------------------------------------------------------------------
+// 6. Display manager: pobranie HDM (tylko hdm) + sprzątanie plików
+//    NIEWYBRANYCH menedżerów z drzewa ISO.
+//------------------------------------------------------------------------
+// POPRAWKA: wcześniej binarki HDM były pobierane ZAWSZE, więc przy wyborze
+// sddm build i tak próbował ściągnąć hdm (i wywalał się na 404). Teraz:
+//   * hdm     -> pobieramy hdm + hdm-greeter do /usr/bin,
+//   * pozostałe -> nic nie pobieramy, a pliki HDM skopiowane z helpers/blue
+//                  (hdm.service, /etc/hdm) usuwamy z drzewa ISO, żeby nie
+//                  zostawiać w obrazie jednostki wskazującej na nieistniejący
+//                  /usr/bin/hdm (która ma Alias=display-manager.service).
+// Analogicznie usuwamy hooki i konfigurację lightdm/gdm, gdy wybrano inny
+// menedżer - hooki i tak same się pomijają (patrz plik-znacznik), ale
+// konfiguracja w /etc/lightdm albo /etc/gdm3 bez zainstalowanego pakietu
+// byłaby tylko śmieciem w obrazie.
+var DM_FILES = [
+  ["hdm", [
+    "config/includes.chroot_after_packages/etc/systemd/system/hdm.service",
+    "config/includes.chroot_after_packages/etc/hdm",
+    "config/hooks/normal/hdm.hook.chroot"]],
+  ["lightdm", [
+    "config/includes.chroot_after_packages/etc/lightdm",
+    "config/hooks/normal/lightdm.hook.chroot"]],
+  ["gdm", [
+    "config/includes.chroot_after_packages/etc/gdm3",
+    "config/hooks/normal/gdm.hook.chroot"]]
+]
+
+if (DM == "hdm") {
+  for (name in ["hdm", "hdm-greeter"]) {
+    var dest = BIN_DIR + "/" + name
+    download.call(HDM_BASE + "/" + name, dest, false)
+    //------------------------------------------------------------------------
+    // Dalej: właściwy build live-build
+    //------------------------------------------------------------------------
+
+    // Debootstrap nie zna jeszcze "forky" jako takiego - podpinamy go pod skrypt "sid"
+    // Czyścimy poprzednie buildy
+    // Konfiguracja live-build z firmware i repo non-free-firmware
+    // Budowa obrazu
+    Hk.sh("chmod a+x " + Hk.quote(dest))
+  }
+}
+
+for (entry in DM_FILES) {
+  if (entry[0] != DM) {
+    heading.call("Wybrano " + DM + " - usuwam pliki " + entry[0] + " z drzewa ISO")
+    for (path in entry[1]) Hk.sh("rm -rf " + Hk.quote(path))
+  }
+}
+
+Hk.sh(Hk.forkyLink)
+Hk.lbBuild()
