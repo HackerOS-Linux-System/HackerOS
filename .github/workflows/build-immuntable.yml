@@ -12,8 +12,8 @@ on:
           - cybersecurity-default
       hackeros_builder_source:
         description: >-
-          Skad wziac narzedzie hackeros-builder. "source" = git clone + go build
-          (czysty Go, bez make/Makefile -- repo HackerOS-Builder celowo go nie ma;
+          Skad wziac narzedzie hackeros-builder. "source" = git clone + bit build (H#)
+          (repo HackerOS-Builder jest napisane w H#;
           zawsze aktualne, dluzej trwa). "latest-release" / "specific-release" =
           pobranie gotowej binarki z GitHub Releases repo HackerOS-Builder
           (szybciej, wymaga zeby to repo faktycznie publikowalo asset
@@ -48,7 +48,6 @@ on:
           - cloud
           - iso
 env:
-  LUA_VERSION: "5.5.0"
   HACKEROS_BUILDER_REPO: "HackerOS-Linux-System/HackerOS-Builder"
 # Patrz identyczny komentarz w .github/workflows/build-container.yml --
 # workflow_dispatch tez moze zostac odpalony wielokrotnie z rzedu (np.
@@ -83,9 +82,9 @@ jobs:
         run: |
           # UWAGA: nie instalujemy tu jawnie "make" ani "gcc" -- oba są i tak
           # ściągane tranzytywnie przez "build-essential" (Depends: gcc, make,
-          # ...), potrzebne WYŁĄCZNIE do zbudowania Lua ze źródeł kilka kroków
+          # ...), potrzebne WYŁĄCZNIE do zbudowania Wrena ze źródeł kilka kroków
           # niżej. Repo HackerOS-Builder CELOWO nie ma Makefile'a (patrz
-          # README tego repo) -- budujemy je czystym "go build", bez "make".
+          # README tego repo) -- budujemy je przez "bit build" (H#).
           sudo apt-get install -y --no-install-recommends \
             tar \
             git \
@@ -101,23 +100,9 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y python3.13 python3.13-venv python3.13-dev
 
-      - name: Budowa i instalacja Lua ${{ env.LUA_VERSION }} ze źródeł
-        run: |
-          curl -fL -o "lua-${LUA_VERSION}.tar.gz" \
-            "https://www.lua.org/ftp/lua-${LUA_VERSION}.tar.gz"
-          tar -xzf "lua-${LUA_VERSION}.tar.gz"
-          cd "lua-${LUA_VERSION}"
-          make linux -j"$(nproc)"
-          sudo make install
-          cd ..
-          # Domyślny "make install" Lua instaluje binarki jako `lua`/`luac`
-          # (bez numeru wersji), a nasz workflow oraz build.lua wywołują
-          # jawnie `lua5.5`. Tworzymy symlinki, żeby `lua5.5`/`luac5.5`
-          # wskazywały na świeżo zbudowaną instalację.
-          sudo ln -sf "$(command -v lua)" /usr/local/bin/lua5.5
-          sudo ln -sf "$(command -v luac)" /usr/local/bin/luac5.5
-          hash -r
-          lua5.5 -v
+      - name: Budowa i instalacja Wren (z łatką HackerOS)
+        # Oficjalny wren-cli nie umie uruchamiać poleceń - patrz tools/wren/.
+        run: bash tools/wren/install-wren.sh
 
       - name: Instalacja narzędzi hackeros-builder (debootstrap, squashfs, GRUB, xorriso)
         run: |
@@ -139,13 +124,22 @@ jobs:
             grub-efi-amd64-bin \
             grub-efi-ia32-bin
 
-      - name: Instalacja Go
-        # Zawsze potrzebne -- albo do zbudowania hackeros-builder ze źródeł
-        # (hackeros_builder_source=source), albo po prostu bo Go jest tanie
-        # w instalacji i część toolingu może z niego korzystać pośrednio.
-        uses: actions/setup-go@v5
-        with:
-          go-version: "1.22"
+      - name: Instalacja H# i bit (do budowy hackeros-builder ze źródeł)
+        if: ${{ (inputs.hackeros_builder_source || 'source') == 'source' }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$HOME/hackeros-bin"
+          for pair in H-Sharp:hsharp bit:bit; do
+            curl -fsSL --retry 5 --retry-delay 3 -o "$HOME/hackeros-bin/${pair#*:}" \
+              "https://github.com/HackerOS-Linux-System/${pair%:*}/releases/latest/download/${pair#*:}"
+            chmod +x "$HOME/hackeros-bin/${pair#*:}"
+          done
+          ln -sf hsharp "$HOME/hackeros-bin/h#"
+          echo "$HOME/hackeros-bin" >> "$GITHUB_PATH"
+          git clone --depth 1 https://github.com/HackerOS-Linux-System/H-Sharp.git "$RUNNER_TEMP/H-Sharp"
+          sudo mkdir -p "/usr/lib/HackerOS/H#"
+          sudo rm -rf "/usr/lib/HackerOS/H#/std"
+          sudo cp -a "$RUNNER_TEMP/H-Sharp/std" "/usr/lib/HackerOS/H#/std"
 
       - name: Pozyskanie hackeros-builder (źródło = ${{ inputs.hackeros_builder_source }})
         env:
@@ -154,16 +148,12 @@ jobs:
           set -e
           case "${{ inputs.hackeros_builder_source }}" in
             source)
-              # 1. git clone  2. go mod tidy (uzupelnia/weryfikuje go.sum,
-              # gdyby w danym commicie go.sum byl niekompletny)  3. go build.
-              # Repo HackerOS-Builder NIE ma Makefile'a -- to celowe -- wiec
-              # budujemy WYLACZNIE golangiem, bez "make" i bez "go mod vendor".
+              # HackerOS-Builder jest napisany w H# - budujemy go przez "bit".
               rm -rf /tmp/hackeros-builder-src
               git clone --depth 1 "https://github.com/${HACKEROS_BUILDER_REPO}.git" /tmp/hackeros-builder-src
               cd /tmp/hackeros-builder-src
-              go mod tidy
-              go build -trimpath -ldflags="-s -w" -o hackeros-builder .
-              sudo install -Dm755 hackeros-builder /usr/local/bin/hackeros-builder
+              bit build --release
+              sudo install -Dm755 cache/build/release/hackeros-builder /usr/local/bin/hackeros-builder
               cd -
               ;;
 
@@ -205,7 +195,7 @@ jobs:
           esac
           hackeros-builder --version || true
 
-      - name: Uruchomienie build.lua (edycja - ${{ inputs.edition }}, target - ${{ inputs.build_target }})
+      - name: Uruchomienie build.wren (edycja - ${{ inputs.edition }}, target - ${{ inputs.build_target }})
         env:
           # Sekret GitHub Actions o nazwie "cybersecurity-default" (token
           # classic z uprawnieniami do org HackerOS-Linux-System) - używany
@@ -222,8 +212,8 @@ jobs:
           # zamiast zawsze twardo "build all".
           HACKEROS_BUILD_TARGET: ${{ inputs.build_target }}
         run: |
-          chmod +x build.lua
-          lua5.5 build.lua --${{ inputs.edition }}
+          chmod +x build.wren
+          wren build.wren --${{ inputs.edition }}
 
       - name: Wyszukanie zbudowanych obrazów ISO
         id: find_iso
@@ -267,4 +257,4 @@ jobs:
         if: steps.find_iso.outputs.iso_found == ''
         run: |
           echo "build_target='${{ inputs.build_target }}' nie generuje pliku ISO -- " \
-               "sprawdź logi kroku 'Uruchomienie build.lua' po status wypchnięcia obrazu OCI do registry."
+               "sprawdź logi kroku 'Uruchomienie build.wren' po status wypchnięcia obrazu OCI do registry."
