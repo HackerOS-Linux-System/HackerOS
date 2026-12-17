@@ -1,6 +1,6 @@
-*.lua linguist-detectable=true
-*.lua linguist-documentation=false
-*.lua linguist-language=LUA
+*.wren linguist-detectable=true
+*.wren linguist-documentation=false
+*.wren linguist-language=WREN
 
 *.xml linguist-detectable=true
 *.xml linguist-documentation=false
@@ -48,55 +48,55 @@ os-release linguist-language=SHELL
 
 build-hackeros linguist-detectable=true
 build-hackeros linguist-documentation=false
-build-hackeros linguist-language=LUA
+build-hackeros linguist-language=WREN
 
 build-hackeros-gaming linguist-detectable=true
 build-hackeros-gaming linguist-documentation=false
-build-hackeros-gaming linguist-language=LUA
+build-hackeros-gaming linguist-language=WREN
 
 build-hackeros-cybersecurity linguist-detectable=true
 build-hackeros-cybersecurity linguist-documentation=false
-build-hackeros-cybersecurity linguist-language=LUA
+build-hackeros-cybersecurity linguist-language=WREN
 
 build-hackeros-hydra linguist-detectable=true
 build-hackeros-hydra linguist-documentation=false
-build-hackeros-hydra linguist-language=LUA
+build-hackeros-hydra linguist-language=WREN
 
 build-hackeros-blue linguist-detectable=true
 build-hackeros-blue linguist-documentation=false
-build-hackeros-blue linguist-language=LUA
+build-hackeros-blue linguist-language=WREN
 
 build-hackeros-container linguist-detectable=true
 build-hackeros-container linguist-documentation=false
-build-hackeros-container linguist-language=LUA
+build-hackeros-container linguist-language=WREN
 
 build-hackeros-nvidia linguist-detectable=true
 build-hackeros-nvidia linguist-documentation=false
-build-hackeros-nvidia linguist-language=LUA
+build-hackeros-nvidia linguist-language=WREN
 
 build-hackeros-gnome linguist-detectable=true
 build-hackeros-gnome linguist-documentation=false
-build-hackeros-gnome linguist-language=LUA
+build-hackeros-gnome linguist-language=WREN
 
 build-hackeros-xfce linguist-detectable=true
 build-hackeros-xfce linguist-documentation=false
-build-hackeros-lts linguist-language=LUA
+build-hackeros-lts linguist-language=WREN
 
 build-hackeros-xfce linguist-detectable=true
 build-hackeros-xfce linguist-documentation=false
-build-hackeros-xfce linguist-language=LUA
+build-hackeros-xfce linguist-language=WREN
 
 build-hackeros-cybersecurity-atomic linguist-detectable=true
 build-hackeros-cybersecurity-atomic linguist-documentation=false
-build-hackeros-cybersecurity-atomic linguist-language=LUA
+build-hackeros-cybersecurity-atomic linguist-language=WREN
 
 build-hackeros-cybersecurity-default linguist-detectable=true
 build-hackeros-cybersecurity-default linguist-documentation=false
-build-hackeros-cybersecurity-default linguist-language=LUA
+build-hackeros-cybersecurity-default linguist-language=WREN
 
 build-hackeros-hwde linguist-detectable=true
 build-hackeros-hwde linguist-documentation=false
-build-hackeros-hwde linguist-language=LUA
+build-hackeros-hwde linguist-language=WREN
 
 .all-in-one linguist-detectable=true
 .all-in-one linguist-documentation=false
