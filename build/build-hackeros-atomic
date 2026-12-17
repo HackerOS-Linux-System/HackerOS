@@ -1,276 +1,187 @@
-#!/usr/bin/env lua5.5
+#!/usr/bin/env wren
+// =====================================================================
+// build-hackeros-atomic
+//
+// Ta edycja pobiera DOKLADNIE to samo co official (patrz build.wren: main()
+// wywoluje dla atomic te same kroki co dla official -- step_clone_updates_repo,
+// step_download_apps, step_download_bin_tools, step_extract_archives,
+// step_copy_desktop_files, step_download_vivaldi, step_download_hackeros_hacker_tools,
+// step_download_steam_bin, step_download_games, step_hacker_lang, step_hnm_skel,
+// step_python_venv, step_chmod_static_files -- plus dodatkowo
+// step_atomic_pre_build: binarka hammer, repo-HackerOS -> /etc/hammer,
+// i na koncu kopiuje helpers/atomic/* do config/, w tym helpers/atomic/config.hk
+// ktory ustawia [project]/[account]/[release] dla hackeros-builder).
+//
+// RÓŻNICA wzgledem pozostalych edycji: NIE uzywa "lb build" (live-build).
+// Zamiast tego, dokladnie jak build-hackeros-cybersecurity-default, caly
+// config/ (przygotowany przez build.wren) jest przekazywany do osobnego
+// narzedzia "hackeros-builder", ktore samo interpretuje strukture
+// live-build-owa (debootstrap + hooks + package-lists + includes.chroot)
+// BEZ wywolywania "lb build", buduje obraz OCI (z wstrzykniętym hammer,
+// /etc/hammer/oci.hk, bez apt/apt-get na finalnie zainstalowanym dysku --
+// patrz README.md hackeros-builder) i z niego hybrydowe ISO (BIOS+UEFI).
+// =====================================================================
+import "../lib/hk" for Hk
 
--- =====================================================================
--- build-hackeros-atomic
---
--- Ta edycja pobiera DOKLADNIE to samo co official (patrz build.lua: main()
--- wywoluje dla atomic te same kroki co dla official -- step_clone_updates_repo,
--- step_download_apps, step_download_bin_tools, step_extract_archives,
--- step_copy_desktop_files, step_download_vivaldi, step_download_hackeros_hacker_tools,
--- step_download_steam_bin, step_download_games, step_hacker_lang, step_hnm_skel,
--- step_python_venv, step_chmod_static_files -- plus dodatkowo
--- step_atomic_pre_build: binarka hammer, repo-HackerOS -> /etc/hammer,
--- i na koncu kopiuje helpers/atomic/* do config/, w tym helpers/atomic/config.hk
--- ktory ustawia [project]/[account]/[release] dla hackeros-builder).
---
--- RÓŻNICA wzgledem pozostalych edycji: NIE uzywa "lb build" (live-build).
--- Zamiast tego, dokladnie jak build-hackeros-cybersecurity-default, caly
--- config/ (przygotowany przez build.lua) jest przekazywany do osobnego
--- narzedzia "hackeros-builder", ktore samo interpretuje strukture
--- live-build-owa (debootstrap + hooks + package-lists + includes.chroot)
--- BEZ wywolywania "lb build", buduje obraz OCI (z wstrzykniętym hammer,
--- /etc/hammer/oci.hk, bez apt/apt-get na finalnie zainstalowanym dysku --
--- patrz README.md hackeros-builder) i z niego hybrydowe ISO (BIOS+UEFI).
--- =====================================================================
+Hk.shA(Hk.forkyLink)
 
-local function quote(s)
-    return "'" .. tostring(s):gsub("'", "'\\''") .. "'"
-end
+// =====================================================================
+// KROK 1: DEBOOTSTRAP NIE ZNA JESZCZE "forky" JAKO TAKIEGO
+// =====================================================================
+// Ten sam problem co w build/build-hackeros (live-build): debootstrap nie
+// ma jeszcze gotowego skryptu dla suite "forky" (Debian testing). Dotyczy
+// to takze hackeros-builder, ktory wewnetrznie wywoluje zwykly
+// "debootstrap <suite> ..." (patrz internal/rootfs/builder.go w repo
+// hackeros-builder) -- wiec ten sam symlink jest tu rowniez potrzebny.
 
-local function sh(cmd, allow_fail)
-    io.write("+ " .. cmd .. "\n")
-    local ok = os.execute(cmd)
-    if ok == true or ok == 0 then
-        return true
-    end
-    if allow_fail then
-        io.stderr:write("Ostrzezenie: polecenie nie powiodlo sie (kontynuuje): " .. cmd .. "\n")
-        return false
-    end
-    io.stderr:write("Blad: polecenie nie powiodlo sie: " .. cmd .. "\n")
-    os.exit(1)
-end
+// =====================================================================
+// KROK 2: TOKEN DO [auth] -> token W config/config.hk
+// =====================================================================
+// config/config.hk zostal juz nadpisany zawartoscia helpers/atomic/config.hk
+// przez build.wren (step_atomic_pre_build -> copy_helper_dir) PRZED
+// uruchomieniem tego skryptu -- ma juz [project]/[account]/[release],
+// brakuje tylko [auth] -> token (celowo puste w helpers/atomic/config.hk,
+// zeby nie trzymac sekretu w repo).
+//
+// Token classic (uprawnienia do org HackerOS-Linux-System, taki sam zakres
+// jak dla cybersecurity-default) jest wstrzykiwany przez CI z sekretu
+// GitHub Actions o nazwie "ATOMIC_TOKEN" (patrz .github/workflows/build.yml).
+// Lokalnie (poza CI) mozna go tez ustawic recznie ta sama zmienna
+// srodowiskowa przed uruchomieniem build.wren --atomic.
+var CONFIG_HK = "config/config.hk"
+var token = Hk.env("ATOMIC_TOKEN", "")
+if (token == "") {
+  Hk.err("Ostrzezenie: zmienna srodowiskowa ATOMIC_TOKEN jest pusta - " +
+         "config/config.hk zostanie zapisany z pustym tokenem w [auth] -> token. " +
+         "hackeros-builder prawdopodobnie odmowi publikacji obrazu OCI bez waznego tokena.\n")
+}
 
-local function exists(path)
-    return os.execute("test -e " .. quote(path)) == true
-end
+if (Hk.exists(CONFIG_HK)) {
+  Hk.setToken(CONFIG_HK, token)
+} else {
+  Hk.die("Blad: nie znaleziono " + CONFIG_HK + " - oczekiwano ze build.wren " +
+         "(step_atomic_pre_build -> copy_helper_dir(\"helpers/atomic\", false)) " +
+         "juz go tam skopiowal z helpers/atomic/config.hk. Przerywam.\n")
+}
 
--- =====================================================================
--- KROK 1: DEBOOTSTRAP NIE ZNA JESZCZE "forky" JAKO TAKIEGO
--- =====================================================================
--- Ten sam problem co w build/build-hackeros (live-build): debootstrap nie
--- ma jeszcze gotowego skryptu dla suite "forky" (Debian testing). Dotyczy
--- to takze hackeros-builder, ktory wewnetrznie wywoluje zwykly
--- "debootstrap <suite> ..." (patrz internal/rootfs/builder.go w repo
--- hackeros-builder) -- wiec ten sam symlink jest tu rowniez potrzebny.
-sh("sudo ln -sf /usr/share/debootstrap/scripts/sid /usr/share/debootstrap/scripts/forky")
+// Podmieniamy linie "-> token => ..." (pusta lub nie) na wartosc z env.
 
--- =====================================================================
--- KROK 2: TOKEN DO [auth] -> token W config/config.hk
--- =====================================================================
--- config/config.hk zostal juz nadpisany zawartoscia helpers/atomic/config.hk
--- przez build.lua (step_atomic_pre_build -> copy_helper_dir) PRZED
--- uruchomieniem tego skryptu -- ma juz [project]/[account]/[release],
--- brakuje tylko [auth] -> token (celowo puste w helpers/atomic/config.hk,
--- zeby nie trzymac sekretu w repo).
---
--- Token classic (uprawnienia do org HackerOS-Linux-System, taki sam zakres
--- jak dla cybersecurity-default) jest wstrzykiwany przez CI z sekretu
--- GitHub Actions o nazwie "ATOMIC_TOKEN" (patrz .github/workflows/build.yml).
--- Lokalnie (poza CI) mozna go tez ustawic recznie ta sama zmienna
--- srodowiskowa przed uruchomieniem build.lua --atomic.
-local CONFIG_HK = "config/config.hk"
+// =====================================================================
+// KROK 3: JADRO LINUKSA -- DOKLEJANE DYNAMICZNIE, NIE W config/ W REPO
+// =====================================================================
+// W przeciwienstwie do live-build (ktore ma wlasny, niezalezny od
+// package-lists mechanizm --linux-packages, domyslnie "linux-image",
+// automatycznie doinstalowujacy kernel), hackeros-builder instaluje
+// TYLKO to co jest jawnie na liscie pakietow -- bez tego /boot zostaje
+// puste i "build iso" pada na "nie znaleziono jadra w /boot".
+//
+// Ta edycja (atomic) korzysta ze zwyklego jadra Debiana, wiec dopisujemy
+// je tutaj, w tym skrypcie, w osobnym pliku
+// config/package-lists/99-atomic-kernel.list.chroot -- hackeros-builder
+// scala WSZYSTKIE pliki *.list.chroot w tym katalogu (patrz
+// internal/liveparse/project.go w repo hackeros-builder), wiec nie trzeba
+// w ogole dotykac istniejacych plikow. Dzieki temu "linux-image-amd64"
+// NIE jest na stale w repo (w config/ ani helpers/atomic/) -- pojawia sie
+// wylacznie w trakcie tego builda.
+//
+// cybersecurity-default NIE dostaje tego pliku -- ta edycja ma zapewniac
+// wlasne jadro (patrz helpers/cybersecurity-default/hooks/normal/install-kernel.hook.chroot).
+var kernelListPath = "config/package-lists/99-atomic-kernel.list.chroot"
+var kernelList = [
+  "# Plik wygenerowany dynamicznie przez build/build-hackeros-atomic --",
+  "# NIE edytuj recznie, NIE commituj zmian tutaj (ten plik nie powinien",
+  "# nawet istniec poza trwajacym buildem). Standardowe jadro Debiana dla",
+  "# edycji atomic, bo hackeros-builder (w przeciwienstwie do live-build)",
+  "# nie doinstalowuje jadra automatycznie.",
+  "linux-image-amd64",
+  "# initramfs-tools + live-boot: bez nich initrd nie potrafi wystartowac",
+  "# z \"boot=live\" i jadro robi \"Attempted to kill init!\". live-build",
+  "# instalowal je sam; hackeros-builder instaluje tylko to, co jest tutaj.",
+  "# (hackeros-builder >= poprawka tez dopisuje je sam -- to jest pas i szelki.)",
+  "initramfs-tools",
+  "live-boot",
+  "live-boot-initramfs-tools"
+].join("\n") + "\n"
+if (!Hk.write(kernelListPath, kernelList)) {
+  Hk.die("Blad: nie mozna utworzyc " + kernelListPath + "\n")
+}
 
-local token = os.getenv("ATOMIC_TOKEN") or ""
-if token == "" then
-    io.stderr:write(
-        "Ostrzezenie: zmienna srodowiskowa ATOMIC_TOKEN jest pusta - " ..
-        "config/config.hk zostanie zapisany z pustym tokenem w [auth] -> token. " ..
-        "hackeros-builder prawdopodobnie odmowi publikacji obrazu OCI bez waznego tokena.\n"
-    )
-end
+// =====================================================================
+// KROK 4: USUWANIE WLASNEJ KONFIGURACJI CALAMARES -- hackeros-builder MA WLASNA
+// =====================================================================
+// config/ (przygotowany dla live-build) zaklada ze TO on instaluje i
+// konfiguruje Calamares (stad "calamares"/"calamares-settings-debian" w
+// package-lists oraz config/includes.chroot_after_packages/etc/calamares/
+// z wlasnymi modulami/brandingiem). Dla atomic jest to zbedne i szkodliwe:
+//
+//   - hackeros-builder SAM wstrzykuje Calamares (patrz
+//     internal/isobuild/installer.go w repo hackeros-builder), ale TYLKO
+//     do oddzielnej, ISO-only kopii rootfs -- NIE do rootfs pakowanego i
+//     wypychanego jako obraz OCI w "build cloud". To celowe: obraz OCI
+//     (uzywany do atomowych wdrozen przez "hammer oci deploy") nie ma
+//     zawierac instalatora GUI.
+//
+//   - Gdyby "calamares"/"calamares-settings-debian" zostaly w
+//     package-lists/live.list.chroot, trafilyby do WSZYSTKICH rootfs
+//     budowanych przez hackeros-builder -- w tym do tego pakowanego jako
+//     obraz OCI -- czyli Calamares (i jego config z includes.chroot_after_packages)
+//     moglby wyladowac rowniez na finalnie zainstalowanym/wdrozonym
+//     systemie, czego nie chcemy.
+//
+// Dlatego dla edycji atomic usuwamy oba wpisy z live.list.chroot oraz caly
+// katalog includes.chroot_after_packages/etc/calamares PRZED wywolaniem
+// hackeros-builder -- instalator (razem ze swoja konfiguracja) dostaje ISO
+// wylacznie od hackeros-builder, nie z config/ tego repo.
+var liveListPath = "config/package-lists/live.list.chroot"
+if (Hk.exists(liveListPath)) {
+  var removedNames = ["calamares", "calamares-settings-debian"]
+  var lines = []
+  for (line in (Hk.read(liveListPath) + "\n").split("\n")[0...-1]) {
+    var trimmed = Hk.trim(line)
+    if (removedNames.contains(trimmed)) {
+      System.write("Usunieto z " + liveListPath + ": " + trimmed + "\n")
+    } else {
+      lines.add(line)
+    }
+  }
+  Hk.write(liveListPath, lines.join("\n"))
+} else {
+  Hk.err("Ostrzezenie: nie znaleziono " + liveListPath + " -- pomijam usuwanie wpisow calamares.\n")
+}
 
-if exists(CONFIG_HK) then
-    local f = io.open(CONFIG_HK, "r")
-    local content = f:read("*a")
-    f:close()
+Hk.moveBranding()
 
-    -- Podmieniamy linie "-> token => ..." (pusta lub nie) na wartosc z env.
-    local escaped_token = token:gsub("%%", "%%%%")
-    local new_content, n = content:gsub(
-        "(%-%>%s*token%s*=>)[^\n]*",
-        "%1 " .. escaped_token
-    )
-    if n == 0 then
-        io.stderr:write("Ostrzezenie: nie znaleziono linii '-> token =>' w " .. CONFIG_HK .. " - dopisuje sekcje [auth].\n")
-        new_content = content .. "\n[auth]\n-> token => " .. token .. "\n"
-    end
+// BRANDING INSTALATORA: hackeros-builder bierze logo i banner instalatora z
+// config/includes.chroot_after_packages/etc/calamares/branding/debian
+// (debian-logo.png = logo HackerOS, welcome.png = banner HackerOS). Katalog
+// etc/calamares usuwamy ponizej, wiec PRZED usunieciem zachowujemy te dwa
+// pliki w config/installer-branding/ (hackeros-builder szuka tam jako
+// zapasowej lokalizacji; live-build tego katalogu nie zna, wiec nie trafia
+// do obrazu).
 
-    local out = io.open(CONFIG_HK, "w")
-    out:write(new_content)
-    out:close()
-else
-    io.stderr:write(
-        "Blad: nie znaleziono " .. CONFIG_HK .. " - oczekiwano ze build.lua " ..
-        "(step_atomic_pre_build -> copy_helper_dir(\"helpers/atomic\", false)) " ..
-        "juz go tam skopiowal z helpers/atomic/config.hk. Przerywam.\n"
-    )
-    os.exit(1)
-end
+// =====================================================================
+// KROK 5: BUDOWA KONTENERA OCI + ISO PRZEZ hackeros-builder (BEZ live-build)
+// =====================================================================
+var WORKDIR = "hackeros-build-work-atomic"
+var OUTPUT = "HackerOS-atomic.iso"
 
--- =====================================================================
--- KROK 3: JADRO LINUKSA -- DOKLEJANE DYNAMICZNIE, NIE W config/ W REPO
--- =====================================================================
--- W przeciwienstwie do live-build (ktore ma wlasny, niezalezny od
--- package-lists mechanizm --linux-packages, domyslnie "linux-image",
--- automatycznie doinstalowujacy kernel), hackeros-builder instaluje
--- TYLKO to co jest jawnie na liscie pakietow -- bez tego /boot zostaje
--- puste i "build iso" pada na "nie znaleziono jadra w /boot".
---
--- Ta edycja (atomic) korzysta ze zwyklego jadra Debiana, wiec dopisujemy
--- je tutaj, w tym skrypcie, w osobnym pliku
--- config/package-lists/99-atomic-kernel.list.chroot -- hackeros-builder
--- scala WSZYSTKIE pliki *.list.chroot w tym katalogu (patrz
--- internal/liveparse/project.go w repo hackeros-builder), wiec nie trzeba
--- w ogole dotykac istniejacych plikow. Dzieki temu "linux-image-amd64"
--- NIE jest na stale w repo (w config/ ani helpers/atomic/) -- pojawia sie
--- wylacznie w trakcie tego builda.
---
--- cybersecurity-default NIE dostaje tego pliku -- ta edycja ma zapewniac
--- wlasne jadro (patrz helpers/cybersecurity-default/hooks/normal/install-kernel.hook.chroot).
-local kernelListPath = "config/package-lists/99-atomic-kernel.list.chroot"
-local kernelList = io.open(kernelListPath, "w")
-if not kernelList then
-    io.stderr:write("Blad: nie mozna utworzyc " .. kernelListPath .. "\n")
-    os.exit(1)
-end
-kernelList:write(
-    "# Plik wygenerowany dynamicznie przez build/build-hackeros-atomic --\n" ..
-    "# NIE edytuj recznie, NIE commituj zmian tutaj (ten plik nie powinien\n" ..
-    "# nawet istniec poza trwajacym buildem). Standardowe jadro Debiana dla\n" ..
-    "# edycji atomic, bo hackeros-builder (w przeciwienstwie do live-build)\n" ..
-    "# nie doinstalowuje jadra automatycznie.\n" ..
-    "linux-image-amd64\n" ..
-    "# initramfs-tools + live-boot: bez nich initrd nie potrafi wystartowac\n" ..
-    "# z \"boot=live\" i jadro robi \"Attempted to kill init!\". live-build\n" ..
-    "# instalowal je sam; hackeros-builder instaluje tylko to, co jest tutaj.\n" ..
-    "# (hackeros-builder >= poprawka tez dopisuje je sam -- to jest pas i szelki.)\n" ..
-    "initramfs-tools\n" ..
-    "live-boot\n" ..
-    "live-boot-initramfs-tools\n"
-)
-kernelList:close()
+if (!Hk.hasBuilder) {
+  Hk.die("Blad: polecenie 'hackeros-builder' nie jest dostepne w PATH.\n" +
+         "Ta edycja wymaga zainstalowania hackeros-builder w kroku CI PRZED " +
+         "uruchomieniem build.wren --atomic (analogicznie do kroku 'Instalacja " +
+         "hackeros-builder' dla edycji cybersecurity-default). Zobacz .github/workflows/build-immutable.yml.\n")
+}
 
--- =====================================================================
--- KROK 4: USUWANIE WLASNEJ KONFIGURACJI CALAMARES -- hackeros-builder MA WLASNA
--- =====================================================================
--- config/ (przygotowany dla live-build) zaklada ze TO on instaluje i
--- konfiguruje Calamares (stad "calamares"/"calamares-settings-debian" w
--- package-lists oraz config/includes.chroot_after_packages/etc/calamares/
--- z wlasnymi modulami/brandingiem). Dla atomic jest to zbedne i szkodliwe:
---
---   - hackeros-builder SAM wstrzykuje Calamares (patrz
---     internal/isobuild/installer.go w repo hackeros-builder), ale TYLKO
---     do oddzielnej, ISO-only kopii rootfs -- NIE do rootfs pakowanego i
---     wypychanego jako obraz OCI w "build cloud". To celowe: obraz OCI
---     (uzywany do atomowych wdrozen przez "hammer oci deploy") nie ma
---     zawierac instalatora GUI.
---
---   - Gdyby "calamares"/"calamares-settings-debian" zostaly w
---     package-lists/live.list.chroot, trafilyby do WSZYSTKICH rootfs
---     budowanych przez hackeros-builder -- w tym do tego pakowanego jako
---     obraz OCI -- czyli Calamares (i jego config z includes.chroot_after_packages)
---     moglby wyladowac rowniez na finalnie zainstalowanym/wdrozonym
---     systemie, czego nie chcemy.
---
--- Dlatego dla edycji atomic usuwamy oba wpisy z live.list.chroot oraz caly
--- katalog includes.chroot_after_packages/etc/calamares PRZED wywolaniem
--- hackeros-builder -- instalator (razem ze swoja konfiguracja) dostaje ISO
--- wylacznie od hackeros-builder, nie z config/ tego repo.
-local liveListPath = "config/package-lists/live.list.chroot"
-if exists(liveListPath) then
-    local f = io.open(liveListPath, "r")
-    local content = f:read("*a")
-    f:close()
+// HACKEROS_BUILD_TARGET pozwala wybrac co dokladnie hackeros-builder ma
+// zbudowac: "all" (domyslnie, kontener OCI + ISO), "cloud" (tylko obraz
+// OCI, bez ISO/Calamares) albo "iso" (tylko ISO -- zaklada ze obraz OCI
+// juz istnieje w registry pod tagiem z config/config.hk). Ustawiane przez
+// .github/workflows/build-immutable.yml (input "build_target"); lokalnie
+// domyslnie "all" jesli zmienna nie jest ustawiona.
+var buildTarget = Hk.buildTarget()
+Hk.shA("sudo hackeros-builder --project " + Hk.quote(".") + " --workdir " + Hk.quote(WORKDIR) +
+       " --output " + Hk.quote(OUTPUT) + " build " + buildTarget)
 
-    local removedNames = { "calamares", "calamares-settings-debian" }
-    local lines = {}
-    for line in (content .. "\n"):gmatch("([^\n]*)\n") do
-        local trimmed = line:match("^%s*(.-)%s*$")
-        local isRemoved = false
-        for _, name in ipairs(removedNames) do
-            if trimmed == name then
-                isRemoved = true
-                break
-            end
-        end
-        if not isRemoved then
-            table.insert(lines, line)
-        else
-            io.write("Usunieto z " .. liveListPath .. ": " .. trimmed .. "\n")
-        end
-    end
 
-    local f2 = io.open(liveListPath, "w")
-    f2:write(table.concat(lines, "\n"))
-    f2:close()
-else
-    io.stderr:write("Ostrzezenie: nie znaleziono " .. liveListPath .. " -- pomijam usuwanie wpisow calamares.\n")
-end
 
-local calamaresConfigDir = "config/includes.chroot_after_packages/etc/calamares"
--- BRANDING INSTALATORA: hackeros-builder bierze logo i banner instalatora z
--- config/includes.chroot_after_packages/etc/calamares/branding/debian
--- (debian-logo.png = logo HackerOS, welcome.png = banner HackerOS). Katalog
--- etc/calamares usuwamy ponizej, wiec PRZED usunieciem zachowujemy te dwa
--- pliki w config/installer-branding/ (hackeros-builder szuka tam jako
--- zapasowej lokalizacji; live-build tego katalogu nie zna, wiec nie trafia
--- do obrazu).
-do
-    local brandingSrc = calamaresConfigDir .. "/branding/debian"
-    if exists(brandingSrc) then
-        sh("mkdir -p config/installer-branding", true)
-        sh("cp -f " .. quote(brandingSrc .. "/debian-logo.png") .. " config/installer-branding/", true)
-        sh("cp -f " .. quote(brandingSrc .. "/welcome.png") .. " config/installer-branding/", true)
-    else
-        io.stderr:write("Ostrzezenie: brak " .. brandingSrc .. " -- instalator dostanie wygenerowany branding.\n")
-    end
-end
-
-if exists(calamaresConfigDir) then
-    sh("rm -rf " .. quote(calamaresConfigDir))
-    io.write("Usunieto katalog: " .. calamaresConfigDir .. "\n")
-end
-
--- =====================================================================
--- KROK 5: BUDOWA KONTENERA OCI + ISO PRZEZ hackeros-builder (BEZ live-build)
--- =====================================================================
-local WORKDIR = "hackeros-build-work-atomic"
-local OUTPUT  = "HackerOS-atomic.iso"
-
-if os.execute("command -v hackeros-builder >/dev/null 2>&1") ~= true then
-    io.stderr:write(
-        "Blad: polecenie 'hackeros-builder' nie jest dostepne w PATH.\n" ..
-        "Ta edycja wymaga zainstalowania hackeros-builder w kroku CI PRZED " ..
-        "uruchomieniem build.lua --atomic (analogicznie do kroku 'Instalacja " ..
-        "hackeros-builder' dla edycji cybersecurity-default). Zobacz .github/workflows/build-immutable.yml.\n"
-    )
-    os.exit(1)
-end
-
--- HACKEROS_BUILD_TARGET pozwala wybrac co dokladnie hackeros-builder ma
--- zbudowac: "all" (domyslnie, kontener OCI + ISO), "cloud" (tylko obraz
--- OCI, bez ISO/Calamares) albo "iso" (tylko ISO -- zaklada ze obraz OCI
--- juz istnieje w registry pod tagiem z config/config.hk). Ustawiane przez
--- .github/workflows/build-immutable.yml (input "build_target"); lokalnie
--- domyslnie "all" jesli zmienna nie jest ustawiona.
-local buildTarget = os.getenv("HACKEROS_BUILD_TARGET")
-if buildTarget == nil or buildTarget == "" then
-    buildTarget = "all"
-end
-if buildTarget ~= "all" and buildTarget ~= "cloud" and buildTarget ~= "iso" then
-    io.stderr:write(
-        "Blad: HACKEROS_BUILD_TARGET=" .. buildTarget .. " nie jest prawidlowe " ..
-        "(oczekiwano: all / cloud / iso).\n"
-    )
-    os.exit(1)
-end
-
--- Wymaga roota (debootstrap/chroot/mount wewnatrz hackeros-builder).
-sh(
-    "sudo hackeros-builder " ..
-    "--project " .. quote(".") .. " " ..
-    "--workdir " .. quote(WORKDIR) .. " " ..
-    "--output " .. quote(OUTPUT) .. " " ..
-    "build " .. buildTarget
-)
+// Wymaga roota (debootstrap/chroot/mount wewnatrz hackeros-builder).
