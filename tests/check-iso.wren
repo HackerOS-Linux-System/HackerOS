@@ -1,211 +1,172 @@
-#!/usr/bin/env lua
+#!/usr/bin/env wren
+import "../lib/hk" for Hk
+import "os" for Process
 
--- Kolory ANSI do formatowania wyjścia
-local colors = {
-    reset   = "\27[0m",
-    red     = "\27[0;31m",
-    green   = "\27[0;32m",
-    yellow  = "\27[1;33m",
-    blue    = "\27[0;34m"
+var reset = "\x1b[0m"
+var logInfo = Fn.new {|m| System.print("\x1b[0;34m[INFO] " + reset + m) }
+var logOk = Fn.new {|m| System.print("\x1b[0;32m[OK] " + reset + m) }
+var logWarn = Fn.new {|m| System.print("\x1b[1;33m[OSTRZEŻENIE] " + reset + m) }
+var logError = Fn.new {|m| System.print("\x1b[0;31m[BŁĄD] " + reset + m) }
+
+var quiet = Fn.new {|cmd| Hk.run(cmd + " > /dev/null 2>&1") }
+var tmpname = Fn.new { Hk.rtrim(Process.capture("mktemp /tmp/lua_XXXXXX")) }
+var line = "-" * 50
+
+// Kolory ANSI do formatowania wyjścia
+
+// Funkcja pomocnicza do sprawdzania czy plik istnieje
+
+// Funkcja do bezpiecznego wykonywania poleceń systemowych i pobierania ich statusu
+
+// Funkcja do odczytu wyjścia z komendy
+
+// 1. Pobieranie ścieżki do ISO
+var isoPath = Process.arguments.count > 0 ? Process.arguments[0] : ""
+if (isoPath == "") {
+  System.write("Podaj ścieżkę do pliku ISO: ")
+  isoPath = Process.readLine() || ""
 }
 
-local function log_info(msg)    print(colors.blue .. "[INFO] " .. colors.reset .. msg) end
-local function log_ok(msg)      print(colors.green .. "[OK] " .. colors.reset .. msg) end
-local function log_warn(msg)    print(colors.yellow .. "[OSTRZEŻENIE] " .. colors.reset .. msg) end
-local function log_error(msg)   print(colors.red .. "[BŁĄD] " .. colors.reset .. msg) end
+// Rozwinięcie tyldy (~) do katalogu domowego
+if (isoPath.startsWith("~")) isoPath = Hk.env("HOME", "") + Hk.slice(isoPath, 1, isoPath.bytes.count)
 
--- Funkcja pomocnicza do sprawdzania czy plik istnieje
-local function file_exists(path)
-    local f = io.open(path, "r")
-    if f then
-        f:close()
-        return true
-    end
-    return false
-end
+if (!Hk.run("test -r " + Hk.quote(isoPath))) {
+  logError.call("Plik '" + isoPath + "' nie istnieje lub brak do niego dostępu.")
+  Process.exit(1)
+}
 
--- Funkcja do bezpiecznego wykonywania poleceń systemowych i pobierania ich statusu
-local function exec_cmd(cmd)
-    local success, exit_type, code = os.execute(cmd .. " > /dev/null 2>&1")
-    if type(success) == "boolean" then
-        return success and code == 0
-    else
-        return success == 0 -- Dla starszych wersji Lua (5.1)
-    end
-end
+logInfo.call("Rozpoczynam analizę obrazu: " + isoPath)
+System.print(line)
 
--- Funkcja do odczytu wyjścia z komendy
-local function get_cmd_output(cmd)
-    local handle = io.popen(cmd)
-    if not handle then return "" end
-    local result = handle:read("*a")
-    handle:close()
-    return result
-end
+// Rozwinięcie tyldy (~) jeśli występuje
 
--- 1. Pobieranie ścieżki do ISO
-local iso_path = arg[1]
+// 2. Sprawdzanie wymaganych narzędzi
+for (tool in ["xorriso", "unsquashfs"]) {
+  if (!quiet.call("command -v " + tool)) {
+    logError.call("Brak wymaganego narzędzia systemowego: " + tool)
+    logInfo.call("Zainstaluj je komendą: sudo apt install xorriso squashfs-tools")
+    Process.exit(1)
+  }
+}
 
-if not iso_path or iso_path == "" then
-    io.write("Podaj ścieżkę do pliku ISO: ")
-    io.flush()
-    iso_path = io.read()
-end
+// 2. Listowanie zawartości ISO
+// 3. Pobieranie spisu plików wewnątrz ISO za pomocą xorriso (bez konieczności montowania rootem)
+logInfo.call("Odczytywanie struktury plików wewnątrz ISO...")
+var rawFiles = Process.capture("xorriso -osirrax on -indev " + Hk.q(isoPath) + " -find / -type f 2>/dev/null")
+if (rawFiles == "") {
+  logError.call("Nie udało się odczytać zawartości pliku ISO przez xorriso.")
+  Process.exit(1)
+}
 
--- Rozwinięcie tyldy (~) jeśli występuje
-local home = os.getenv("HOME") or ""
-iso_path = iso_path:gsub("^~", home)
+var files = {}
+for (entry in rawFiles.replace("\r", "\n").split("\n")) {
+  if (entry == "") continue
+  var clean = entry
+  if (clean.startsWith("'")) clean = Hk.slice(clean, 1, clean.bytes.count)
+  if (clean.endsWith("'")) clean = Hk.slice(clean, 0, clean.bytes.count - 1)
+  files[clean] = true
+}
+var anyPrefix = Fn.new {|prefixes| files.keys.any {|f| prefixes.any {|p| f.startsWith(p) } } }
 
-if not file_exists(iso_path) then
-    log_error("Plik '" .. iso_path .. "' nie istnieje lub brak do niego dostępu.")
-    os.exit(1)
-end
+var errors = 0
+logInfo.call("Sprawdzanie obecności kluczowych komponentów Live Build...")
 
-log_info("Rozpoczynam analizę obrazu: " .. iso_path)
-print(string.rep("-", 50))
+// Sprawdzanie SquashFS
+// Indeksowanie plików w tablicy Lua
 
--- 2. Sprawdzanie wymaganych narzędzi
-local required_tools = { "xorriso", "unsquashfs" }
-for _, tool in ipairs(required_tools) do
-    if not exec_cmd("command -v " .. tool) then
-        log_error("Brak wymaganego narzędzia systemowego: " .. tool)
-        log_info("Zainstaluj je komendą: sudo apt install xorriso squashfs-tools")
-        os.exit(1)
-    end
-end
+// Normalizacja ścieżek (usuniecie ewentualnego cudzysłowu lub prefiksów)
 
--- 3. Pobieranie spisu plików wewnątrz ISO za pomocą xorriso (bez konieczności montowania rootem)
-log_info("Odczytywanie struktury plików wewnątrz ISO...")
-local list_cmd = string.format("xorriso -osirrax on -indev %q -find / -type f 2>/dev/null", iso_path)
-local raw_files = get_cmd_output(list_cmd)
+// 4. Analiza struktury Debian Live
 
-if raw_files == "" then
-    log_error("Nie udało się odczytać zawartości pliku ISO przez xorriso.")
-    os.exit(1)
-end
+// A. Sprawdzanie obrazu SquashFS
+var squashfs = "/live/filesystem.squashfs"
+if (files.containsKey(squashfs)) {
+  logOk.call("Znaleziono główny system plików: " + squashfs)
+  var temp = tmpname.call()
+  var extract = "xorriso -osirrax on -indev " + Hk.q(isoPath) + " -extract " + Hk.q(squashfs) + " " +
+                Hk.q(temp) + " 2>/dev/null"
+  if (quiet.call(extract)) {
+    if (quiet.call("unsquashfs -s " + temp)) {
+      logOk.call("Nagłówek i nagłówki kompresji SquashFS są prawidłowe.")
+    } else {
+      logError.call("Obraz SquashFS jest uszkodzony!")
+      errors = errors + 1
+    }
+    Hk.run("rm -f " + Hk.quote(temp))
+  } else {
+    logWarn.call("Nie udało się wyekstrahować SquashFS do weryfikacji nagłówków.")
+  }
+} else {
+  logError.call("Brak pliku '/live/filesystem.squashfs'!")
+  errors = errors + 1
+}
 
--- Indeksowanie plików w tablicy Lua
-local files_in_iso = {}
-for line in raw_files:gmatch("[^\r\n]+") do
-    -- Normalizacja ścieżek (usuniecie ewentualnego cudzysłowu lub prefiksów)
-    local clean_path = line:match("^'?(.-)'?$")
-    files_in_iso[clean_path] = true
-end
+// Sprawdzanie jądra i initrd
+if (anyPrefix.call(["/live/vmlinuz"])) {
+  logOk.call("Jądro Linux (vmlinuz) jest obecne w /live.")
+} else {
+  logError.call("Brak obrazu jądra (vmlinuz) w katalogu /live!")
+  errors = errors + 1
+}
+if (anyPrefix.call(["/live/initrd"])) {
+  logOk.call("Obraz RAM-dysku (initrd.img) jest obecny w /live.")
+} else {
+  logError.call("Brak obrazu initrd w katalogu /live!")
+  errors = errors + 1
+}
 
--- 4. Analiza struktury Debian Live
-local errors_count = 0
+// Sprawdzanie bootloadera (ISOLINUX lub GRUB)
+if (anyPrefix.call(["/isolinux/", "/boot/grub/", "/EFI/", "/boot/efi.img"])) {
+  logOk.call("Wykryto struktury bootloadera (ISOLINUX / GRUB / EFI).")
+} else {
+  logError.call("Nie odnaleziono konfiguracji rozruchowej (isolinux/grub/EFI)!")
+  errors = errors + 1
+}
 
-log_info("Sprawdzanie obecności kluczowych komponentów Live Build...")
+// 3. Weryfikacja wewnętrznych sum kontrolnych Live Build (md5sum.txt)
+// Wypakowanie nagłówka SquashFS do pliku tymczasowego celem testu spójności
 
--- A. Sprawdzanie obrazu SquashFS
-local squashfs_path = "/live/filesystem.squashfs"
-if files_in_iso[squashfs_path] then
-    log_ok("Znaleziono główny system plików: " .. squashfs_path)
-    
-    -- Wypakowanie nagłówka SquashFS do pliku tymczasowego celem testu spójności
-    local temp_squash = os.tmpname()
-    local extract_squash_cmd = string.format(
-        "xorriso -osirrax on -indev %q -extract %q %q 2>/dev/null", 
-        iso_path, squashfs_path, temp_squash
-    )
-    
-    if exec_cmd(extract_squash_cmd) then
-        if exec_cmd("unsquashfs -s " .. temp_squash) then
-            log_ok("Nagłówek i nagłówki kompresji SquashFS są prawidłowe.")
-        else
-            log_error("Obraz SquashFS jest uszkodzony!")
-            errors_count = errors_count + 1
-        end
-        os.remove(temp_squash)
-    else
-        log_warn("Nie udało się wyekstrahować SquashFS do weryfikacji nagłówków.")
-    end
-else
-    log_error("Brak pliku '/live/filesystem.squashfs'!")
-    errors_count = errors_count + 1
-end
+// B. Sprawdzanie Jądra i Initrd
 
--- B. Sprawdzanie Jądra i Initrd
-local has_kernel = false
-local has_initrd = false
+// C. Weryfikacja Bootloadera (ISOLINUX / GRUB / EFI)
 
-for file_path in pairs(files_in_iso) do
-    if file_path:match("^/live/vmlinuz") then
-        has_kernel = true
-    end
-    if file_path:match("^/live/initrd%.img") or file_path:match("^/live/initrd") then
-        has_initrd = true
-    end
-end
+// D. Test sumy kontrolnej md5sum.txt (jeśli dostępna w ISO)
+if (files.containsKey("/md5sum.txt")) {
+  logInfo.call("Weryfikacja wewnętrznego pliku md5sum.txt...")
+  var dir = tmpname.call() + "_dir"
+  Hk.run("mkdir -p " + dir)
+  if (quiet.call("xorriso -osirrax on -indev " + Hk.q(isoPath) + " -extract / " + Hk.q(dir) + " 2>/dev/null")) {
+    if (quiet.call("cd " + Hk.q(dir) + " && md5sum -c md5sum.txt --quiet")) {
+      logOk.call("Wszystkie pliki w ISO zgadzają się z md5sum.txt.")
+    } else {
+      logError.call("Wykryto niespójność plików na podstawie md5sum.txt!")
+      errors = errors + 1
+    }
+  }
+  Hk.run("rm -rf " + dir)
+} else {
+  logWarn.call("Brak pliku '/md5sum.txt' w ISO. Pomijanie weryfikacji sum kontrolnych.")
+}
 
-if has_kernel then
-    log_ok("Jądro Linux (vmlinuz) jest obecne w /live.")
-else
-    log_error("Brak obrazu jądra (vmlinuz) w katalogu /live!")
-    errors_count = errors_count + 1
-end
+// 4. Podsumowanie i Test QEMU
+System.print(line)
+if (errors == 0) {
+  logOk.call("Weryfikacja zakończona SUKCESEM. Obraz ISO jest poprawnie zbudowany!")
+} else {
+  logError.call("Znaleziono błędy podczas weryfikacji. Liczba problemów: %(errors)")
+}
 
-if has_initrd then
-    log_ok("Obraz RAM-dysku (initrd.img) jest obecny w /live.")
-else
-    log_error("Brak obrazu initrd w katalogu /live!")
-    errors_count = errors_count + 1
-end
+// 5. Podsumowanie
 
--- C. Weryfikacja Bootloadera (ISOLINUX / GRUB / EFI)
-local has_bootloader = false
-for file_path in pairs(files_in_iso) do
-    if file_path:match("^/isolinux/") or file_path:match("^/boot/grub/") or file_path:match("^/EFI/") or file_path:match("^/boot/efi%.img") then
-        has_bootloader = true
-        break
-    end
-end
-
-if has_bootloader then
-    log_ok("Wykryto struktury bootloadera (ISOLINUX / GRUB / EFI).")
-else
-    log_error("Nie odnaleziono konfiguracji rozruchowej (isolinux/grub/EFI)!")
-    errors_count = errors_count + 1
-end
-
--- D. Test sumy kontrolnej md5sum.txt (jeśli dostępna w ISO)
-if files_in_iso["/md5sum.txt"] then
-    log_info("Weryfikacja wewnętrznego pliku md5sum.txt...")
-    local temp_dir = os.tmpname() .. "_dir"
-    os.execute("mkdir -p " .. temp_dir)
-    
-    local extract_all_cmd = string.format("xorriso -osirrax on -indev %q -extract / %q 2>/dev/null", iso_path, temp_dir)
-    if exec_cmd(extract_all_cmd) then
-        local check_md5_cmd = string.format("cd %q && md5sum -c md5sum.txt --quiet", temp_dir)
-        if exec_cmd(check_md5_cmd) then
-            log_ok("Wszystkie pliki w ISO zgadzają się z md5sum.txt.")
-        else
-            log_error("Wykryto niespójność plików na podstawie md5sum.txt!")
-            errors_count = errors_count + 1
-        end
-    end
-    os.execute("rm -rf " .. temp_dir)
-else
-    log_warn("Brak pliku '/md5sum.txt' w ISO. Pomijanie weryfikacji sum kontrolnych.")
-end
-
-print(string.rep("-", 50))
-
--- 5. Podsumowanie
-if errors_count == 0 then
-    log_ok("Weryfikacja zakończona SUKCESEM. Obraz ISO jest poprawnie zbudowany!")
-else
-    log_error("Znaleziono błędy podczas weryfikacji. Liczba problemów: " .. errors_count)
-end
-
--- 6. Opcjonalny test uruchomieniowy w QEMU
-if exec_cmd("command -v qemu-system-x86_64") then
-    print(string.rep("-", 50))
-    io.write("Czy chcesz uruchomić testowy rozruch ISO w QEMU? (t/N): ")
-    io.flush()
-    local ans = io.read()
-    if ans:match("^[tTyY]$") then
-        log_info("Uruchamianie QEMU...")
-        os.execute(string.format("qemu-system-x86_64 -m 2048 -cdrom %q -boot d -enable-kvm 2>/dev/null || qemu-system-x86_64 -m 2048 -cdrom %q -boot d", iso_path, iso_path))
-    end
-end
+// 6. Opcjonalny test uruchomieniowy w QEMU
+if (quiet.call("command -v qemu-system-x86_64")) {
+  System.print(line)
+  System.write("Czy chcesz uruchomić testowy rozruch ISO w QEMU? (t/N): ")
+  var ans = Process.readLine() || ""
+  if (["t", "T", "y", "Y"].contains(ans)) {
+    logInfo.call("Uruchamianie QEMU...")
+    var iso = Hk.q(isoPath)
+    Hk.run("qemu-system-x86_64 -m 2048 -cdrom %(iso) -boot d -enable-kvm 2>/dev/null || " +
+           "qemu-system-x86_64 -m 2048 -cdrom %(iso) -boot d")
+  }
+}
