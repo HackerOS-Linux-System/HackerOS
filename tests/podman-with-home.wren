@@ -1,13 +1,14 @@
-local home = os.getenv("HOME")
+#!/usr/bin/env wren
+import "os" for Process
 
-local command = string.format([[
-podman run --rm -it \
-  --name debian-workspace \
-  --security-opt label=disable \
-  --volume "%s":"%s" \
-  --workdir "%s" \
-  docker.io/library/debian:testing \
-  bash
-]], home, home, home)
+var home = Process.env("HOME")
 
-os.execute(command)
+var command = "podman run --rm -it \\\n" +
+  "  --name debian-workspace \\\n" +
+  "  --security-opt label=disable \\\n" +
+  "  --volume \"%(home)\":\"%(home)\" \\\n" +
+  "  --workdir \"%(home)\" \\\n" +
+  "  docker.io/library/debian:testing \\\n" +
+  "  bash\n"
+
+Process.system(command)
