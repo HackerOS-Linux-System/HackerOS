@@ -1,387 +1,219 @@
-#!/usr/bin/env lua5.5
+#!/usr/bin/env wren
+import "./lib/hk" for Hk
+import "os" for Process
+import "io" for File
 
--- =====================================================================
--- FUNKCJE POMOCNICZE
--- =====================================================================
+// =====================================================================
+// FUNKCJE POMOCNICZE
+// =====================================================================
 
-local function quote(s)
-    return "'" .. tostring(s):gsub("'", "'\\''") .. "'"
-end
-
--- Wykonuje polecenie powłoki. Przerywa działanie skryptu w razie błędu,
--- chyba że allow_fail == true (wtedy zwraca false i tylko ostrzega).
-local function sh(cmd, allow_fail)
-    io.write("+ " .. cmd .. "\n")
-    local ok = os.execute(cmd)
-    if ok == true or ok == 0 then
-        return true
-    end
-    if allow_fail then
-        io.stderr:write("Ostrzeżenie: polecenie nie powiodło się (kontynuuję): " .. cmd .. "\n")
-        return false
-    end
-    io.stderr:write("Błąd: polecenie nie powiodło się: " .. cmd .. "\n")
-    os.exit(1)
-end
-
-local function capture(cmd)
-    local h = io.popen(cmd)
-    if not h then
-        io.stderr:write("Błąd: nie udało się uruchomić: " .. cmd .. "\n")
-        os.exit(1)
-    end
-    local out = h:read("*a") or ""
-    h:close()
-    return (out:gsub("%s+$", ""))
-end
-
-local function exists(path)
-    return os.execute("test -e " .. quote(path)) == true
-end
-
-local function isdir(path)
-    return os.execute("test -d " .. quote(path)) == true
-end
-
-local function mkdirp(path)
-    sh("mkdir -p " .. quote(path))
-end
-
-local function rmrf(path)
-    sh("rm -rf " .. quote(path))
-end
-
-local function download(url, dest)
-    sh("curl -fL -o " .. quote(dest) .. " " .. quote(url))
-end
-
-local function chmodx(path)
-    sh("chmod +x " .. quote(path))
-end
-
-local function chmodx_if_exists(path)
-    if exists(path) then
-        chmodx(path)
-    else
-        io.stderr:write("Ostrzeżenie: plik nie istnieje, pomijam chmod: " .. path .. "\n")
-    end
-end
-
-local function clone(url, dest, depth)
-    rmrf(dest)
-    sh("git clone --depth " .. tostring(depth or 1) .. " " .. quote(url) .. " " .. quote(dest))
-end
-
-local function heading(text)
-    io.write("\n=== " .. text .. " ===\n")
-end
-
--- =====================================================================
--- WERSJE APLIKACJI (packages/manifest.hk)
--- =====================================================================
-
--- Wersje narzędzi/binarek NIE są już zaszyte na sztywno w build.lua -
--- są jedynym źródłem prawdy w packages/manifest.hk, w sekcji [tools],
--- w tym samym formacie co packages.hk/config.hk:
---
---   [tools]
---   -> "Nazwa z odstępami" => vX.Y
---   -> nazwa_bez_odstepow  => vX.Y
---
--- Dzięki temu podbicie wersji dowolnego narzędzia to edycja JEDNEGO
--- pliku (packages/manifest.hk), bez dotykania build.lua.
-
-local MANIFEST_PATH = "packages/manifest.hk"
-
--- Parsuje sekcję [tools] z packages/manifest.hk do zwykłej tabeli
--- { ["nazwa narzędzia"] = "wersja", ... }. Obsługuje zarówno klucze
--- w cudzysłowie ("Hacker Term"), jak i gołe (hacker, hnm, ...).
-local function parse_hk_tools_manifest(path)
-    local f = io.open(path, "r")
-    if not f then
-        io.stderr:write("Błąd: nie znaleziono pliku manifestu wersji: " .. path .. "\n")
-        os.exit(1)
-    end
-
-    local tools = {}
-    local in_tools_section = false
-
-    for line in f:lines() do
-        local section = line:match("^%s*%[([%w_%-]+)%]%s*$")
-        if section then
-            in_tools_section = (section == "tools")
-        elseif in_tools_section then
-            local qname, qver = line:match('^%s*%-%>%s*"([^"]+)"%s*=>%s*(%S+)%s*$')
-            -- UWAGA: klucz gołego (bez cudzysłowu) wpisu to PO PROSTU "cokolwiek
-            -- bez spacji" (%S+), NIE tylko [%w_%-]+ jak poprzednio -- realne
-            -- nazwy narzędzi w tym ekosystemie zawierają znaki spoza
-            -- litery/cyfry/podkreślnika/myślnika (np. "H#"), więc węższa klasa
-            -- znaków po cichu GUBIŁA takie wpisy (linia nie pasowała do ŻADNEGO
-            -- z dwóch wzorców i była pomijana bez ostrzeżenia -- potem
-            -- manifest_version() wywalał się "brak wpisu", mimo że linia W
-            -- PLIKU realnie istniała).
-            local bname, bver = line:match('^%s*%-%>%s*(%S+)%s*=>%s*(%S+)%s*$')
-            local name, ver = qname or bname, qver or bver
-            if name and ver then
-                tools[name] = ver
-            end
-        end
-    end
-    f:close()
-
-    return tools
-end
-
-local MANIFEST_TOOLS = parse_hk_tools_manifest(MANIFEST_PATH)
-
--- Lista WSZYSTKICH wpisów, które build.lua obsługuje -- dokładnie te, które
--- są w packages/manifest.hk i tylko one. Walidacja działa w obie strony:
---   * wpis w manifeście, którego build.lua nie zna  -> błąd (nowy wpis
---     trzeba najpierw obsłużyć w build.lua, żeby nie został po cichu
---     zignorowany),
---   * wpis znany build.lua, a nieobecny w manifeście -> błąd (żeby build.lua
---     nie czytał ani nie pobierał niczego, czego manifest nie definiuje).
-local KNOWN_MANIFEST_ENTRIES = {
-    "HackerOS Store", "Hacker Launcher", "Proton Manager", "Hacker Term",
-    "HackerOS Welcome", "hacker", "hnm", "Hacker Lang", "hpm", "chker",
-    "getit", "HackerOS Steam", "hsh", "ngt", "hedit", "HackerOS Games",
-    "gaming-cli", "hammer", "HackerScript", "H#", "bit", "HackerOS Builder",
-    "Hacker Mode", "HWDE",
+// Wykonuje polecenie powłoki. Przerywa działanie skryptu w razie błędu,
+// chyba że allow_fail == true (wtedy zwraca false i tylko ostrzega).
+var sh = Fn.new {|cmd| Hk.sh(cmd) }
+var say = Fn.new {|text| System.write(text + "\n") }
+var heading = Fn.new {|text| say.call("\n=== " + text + " ===") }
+var capture = Fn.new {|cmd| Hk.rtrim(Process.capture(cmd)) }
+var mkdirp = Fn.new {|path| Hk.sh("mkdir -p " + Hk.quote(path)) }
+var rmrf = Fn.new {|path| Hk.sh("rm -rf " + Hk.quote(path)) }
+var download = Fn.new {|url, dest| Hk.sh("curl -fL -o " + Hk.quote(dest) + " " + Hk.quote(url)) }
+var chmodx = Fn.new {|path| Hk.sh("chmod +x " + Hk.quote(path)) }
+var chmodxIfExists = Fn.new {|path|
+  if (Hk.exists(path)) {
+    chmodx.call(path)
+  } else {
+    Hk.err("Ostrzeżenie: plik nie istnieje, pomijam chmod: " + path + "\n")
+  }
+}
+var clone = Fn.new {|url, dest|
+  rmrf.call(dest)
+  sh.call("git clone --depth 1 " + Hk.quote(url) + " " + Hk.quote(dest))
 }
 
-local function validate_manifest_entries()
-    local known = {}
-    local failed = false
-    for _, name in ipairs(KNOWN_MANIFEST_ENTRIES) do
-        known[name] = true
-        if not MANIFEST_TOOLS[name] then
-            io.stderr:write("Błąd: build.lua oczekuje wpisu \"" .. name ..
-                            "\" w sekcji [tools] pliku " .. MANIFEST_PATH .. "\n")
-            failed = true
-        end
-    end
-    for name, _ in pairs(MANIFEST_TOOLS) do
-        if not known[name] then
-            io.stderr:write("Błąd: wpis \"" .. name .. "\" z " .. MANIFEST_PATH ..
-                            " nie jest obsługiwany przez build.lua (dodaj jego obsługę " ..
-                            "i wpis w KNOWN_MANIFEST_ENTRIES)\n")
-            failed = true
-        end
-    end
-    if failed then
-        os.exit(1)
-    end
-end
+// ── manifest wersji (packages/manifest.hk) ──
 
-validate_manifest_entries()
+// =====================================================================
+// WERSJE APLIKACJI (packages/manifest.hk)
+// =====================================================================
 
--- Zwraca wersję narzędzia z manifestu albo przerywa build z jasnym
--- komunikatem, jeśli brakuje wpisu (lepiej wywalić się od razu na
--- starcie, niż pobrać/skopiować coś z pustą/nil wersją w środku builda).
-local function manifest_version(name)
-    local ver = MANIFEST_TOOLS[name]
-    if not ver then
-        io.stderr:write(
-            "Błąd: brak wpisu \"" .. name .. "\" w sekcji [tools] pliku " .. MANIFEST_PATH .. "\n"
-        )
-        os.exit(1)
-    end
-    return ver
-end
+// Wersje narzędzi/binarek NIE są już zaszyte na sztywno w build.wren -
+// są jedynym źródłem prawdy w packages/manifest.hk, w sekcji [tools],
+// w tym samym formacie co packages.hk/config.hk:
+//
+//   [tools]
+//   -> "Nazwa z odstępami" => vX.Y
+//   -> nazwa_bez_odstepow  => vX.Y
+//
+// Dzięki temu podbicie wersji dowolnego narzędzia to edycja JEDNEGO
+// pliku (packages/manifest.hk), bez dotykania build.wren.
+var MANIFEST_PATH = "packages/manifest.hk"
 
--- Kategoria: HackerOS-Apps
-local VER_STORE    = manifest_version("HackerOS Store")
-local VER_LAUNCHER = manifest_version("Hacker Launcher")
-local VER_PROTON   = manifest_version("Proton Manager")
-local VER_TERM     = manifest_version("Hacker Term")
-local VER_WELCOME  = manifest_version("HackerOS Welcome")
-
--- Kategoria: /usr/bin
-local VER_CLI    = manifest_version("hacker")
-local VER_NIX    = manifest_version("hnm")
-local VER_LANG   = manifest_version("Hacker Lang")
-local VER_HPM    = manifest_version("hpm")
-local VER_CHKER  = manifest_version("chker")
-local VER_GETIT  = manifest_version("getit")
-local VER_STEAM  = manifest_version("HackerOS Steam")
-local VER_HSH    = manifest_version("hsh")
-local VER_NGT    = manifest_version("ngt")
-local VER_HEDIT  = manifest_version("hedit")
-
--- Kategoria: HackerOS-Games
-local VER_GAMES  = manifest_version("HackerOS Games")
-
--- Kategoria: gaming-cli (edycja --gaming)
-local VER_GAMING = manifest_version("gaming-cli")
-
--- Kategoria: hammer (edycja --atomic, oraz --container -- patrz
--- step_container_pre_build)
-local VER_HAMMER = manifest_version("hammer")
-
--- Narzędzia dodatkowe tylko dla --container (czytane tu, bo manifest jest
--- walidowany w całości na starcie -- wszystkie wpisy muszą istnieć zawsze).
-local VER_HACKERSCRIPT = manifest_version("HackerScript")    -- hackerc
-local VER_HSHARP       = manifest_version("H#")              -- /usr/bin/h#
-local VER_BIT          = manifest_version("bit")
-local VER_BUILDER      = manifest_version("HackerOS Builder")
-
--- Hacker Mode (tylko edycja --gaming, patrz step_download_hacker_mode).
-local VER_HACKER_MODE  = manifest_version("Hacker Mode")
-
--- HWDE (tylko edycja --hwde, patrz step_hwde_pre_build). Wersja z
--- manifestu zawiera już prefiks "v" (np. v0.2) i jest też nazwą tagu
--- wydania w repo HWDE: .../releases/download/<VER_HWDE>/hwde
-local VER_HWDE         = manifest_version("HWDE")
-
--- =====================================================================
--- ŚCIEŻKI DOCELOWE
--- =====================================================================
-
-local TARGET_SHARE       = "config/includes.chroot_after_packages/usr/share"
-local TARGET_APPS        = TARGET_SHARE .. "/HackerOS/Scripts/HackerOS-Apps"
-local TARGET_BIN         = "config/includes.chroot_after_packages/usr/bin"
-local REPO_TMP           = "/tmp/HackerOS-Updates"
-
-local APPLICATIONS_DIR   = TARGET_SHARE .. "/applications"
-local STEAM_BIN_DIR      = TARGET_SHARE .. "/HackerOS/Scripts/Steam/bin"
-local GAMES_DIR          = TARGET_SHARE .. "/HackerOS/Scripts/HackerOS-Games"
-
-local ETC_SKEL           = "config/includes.chroot_after_packages/etc/skel"
-local HACKEROS_SKEL      = ETC_SKEL .. "/.hackeros"
-local HACKER_SKEL_DIR    = HACKEROS_SKEL .. "/hacker"
-local HNM_SKEL_DIR       = HACKEROS_SKEL .. "/hnm"
-
-local USR_LIB            = "config/includes.chroot_after_packages/usr/lib"
-local USR_LOCAL_BIN      = "config/includes.chroot_after_packages/usr/local/bin"
-local USR_LIBEXEC        = "config/includes.chroot_after_packages/usr/libexec"
-local ETC_HAMMER_DIR     = "config/includes.chroot_after_packages/etc/hammer"
-
-local PACKAGES_CHROOT    = "config/packages.chroot"
-
-local LANG_TMP           = "/tmp/Hacker-Lang"
-local HAMMER_TMP         = "/tmp/HackerOS-Hammer"
-
-local CONFIG_DIR         = "config"
-local GAMING_HELPERS_SRC = "helpers/gaming"
-
--- Edycja --hwde: helpery, repo źródłowe i katalogi tymczasowe.
-local HWDE_HELPERS_SRC   = "helpers/HWDE"
-local HWDE_REPO_URL      = "https://github.com/HackerOS-Linux-System/HWDE.git"
-local HWDE_RELEASES_URL  = "https://github.com/HackerOS-Linux-System/HWDE/releases/download"
-local HWDE_TMP           = "/tmp/HWDE"
-local HWDE_TOOLS_TMP     = "/tmp/HWDE-tools"
-local HWDE_TOOLS_BIN     = HWDE_TOOLS_TMP .. "/bin"
-local PACKAGE_LISTS_DIR_ROOT = "config/package-lists"
-
--- Nasza własna grafika (marka HackerOS), podmieniana na miejscu domyślnego
--- tła bootloadera live-build (patrz step_apply_boot_splash niżej).
-local OUR_SPLASH         = "packages/splash.svg"
-
--- Katalog, w którym live-build trzyma szablony bootloaderów po
--- zainstalowaniu pakietu (patrz: dpkg -L live-build | grep bootloaders).
-local LB_BOOTLOADERS_DIR = "/usr/share/live/build/bootloaders"
-
--- Główny, wspólny plik źródłowy tła (isolinux/syslinux + grub-pc/grub-efi
--- korzystają z niego podczas konwersji do właściwych formatów przy "lb build").
-local SYSTEM_SPLASH      = LB_BOOTLOADERS_DIR .. "/splash.svg"
-
--- =====================================================================
--- DEFINICJE EDYCJI (FLAG WIERSZA POLECEŃ)
--- =====================================================================
--- Każda edycja to jedna flaga --nazwa.
---
--- Pola:
---   build_script - skrypt Lua uruchamiany na końcu zamiast domyślnego
---                   build/build-hackeros (jeśli nie podano, używany jest
---                   domyślny skrypt).
---   placeholder  - jeśli true, edycja nie ma jeszcze własnej logiki i
---                   zachowuje się jak build domyślny (z informacją w logu).
---   pre_build    - nazwa dodatkowego kroku (funkcji) wykonywanego po
---                   wszystkich standardowych krokach, a przed
---                   uruchomieniem skryptu budującego. Klucz odnosi się do
---                   wpisu w tabeli EDITION_PRE_BUILD zdefiniowanej niżej.
-
-local EDITIONS = {
-    gaming = {
-        build_script = "build/build-hackeros-gaming",
-        placeholder  = false,
-    },
-    blue = {
-        build_script = "build/build-hackeros-blue",
-        placeholder  = false,
-    },
-    hydra = {
-        build_script = "build/build-hackeros-hydra",
-        placeholder  = false,
-        pre_build    = "hydra",
-    },
-    lts = {
-        build_script = "build/build-hackeros-lts",
-        placeholder  = false,
-        pre_build    = "lts",
-    },
-    gnome = {
-        build_script = "build/build-hackeros-gnome",
-        placeholder  = false,
-        pre_build    = "gnome",
-    },
-    xfce = {
-        build_script = "build/build-hackeros-xfce",
-        placeholder  = false,
-        pre_build    = "xfce",
-    },
-    atomic = {
-        build_script = "build/build-hackeros-atomic",
-        placeholder  = false,
-        pre_build    = "atomic",
-    },
-    nvidia = {
-        build_script = "build/build-hackeros-nvidia",
-        placeholder  = false,
-        pre_build    = "nvidia",
-    },
-    -- Edycje cybersecurity / cybersecurity-default nie są budowane na
-    -- branchu "official" - ich skrypty budujące (build-hackeros-cybersecurity*)
-    -- żyją na branchu "cybersecurity", stąd workflow CI dla tych edycji
-    -- checkoutuje osobny branch (patrz .github/workflows/build.yml).
-    cybersecurity = {
-        build_script = "build/build-hackeros-cybersecurity",
-        placeholder  = false,
-    },
-    ["cybersecurity-default"] = {
-        build_script = "build/build-hackeros-cybersecurity-default",
-        placeholder  = false,
-    },
-    container = {
-        build_script = "build/build-hackeros-container",
-        placeholder  = false,
-        pre_build    = "container",
-    },
-    -- Edycja HWDE: identyczna jak official, ale zamiast KDE Plasma ma
-    -- środowisko HWDE (HackerOS Wayland Desktop Environment) na labwc.
-    -- HWDE można dostarczyć na dwa sposoby (patrz step_hwde_pre_build):
-    --   domyślnie     - gotowa binarka z wydania GitHub (wersja z manifest.hk),
-    --   --from-source - klon repo HWDE + bit build --release.
-    hwde = {
-        build_script = "build/build-hackeros-hwde",
-        placeholder  = false,
-        pre_build    = "hwde",
-    },
-    -- Edycja Server: na razie placeholder (bez własnego build_script ani
-    -- pre_build) - katalog helpers/server istnieje już w repo (patrz
-    -- helpers/server/package-lists/live.list.chroot), ale dedykowana
-    -- logika (własny build/build-hackeros-server, kopiowanie
-    -- helpers/server do config/ itd.) zostanie dodana w przyszłości.
-    -- Do tego czasu --server zachowuje się jak build domyślny (z
-    -- ostrzeżeniem w logu - patrz step_run_build).
-    server = {
-        placeholder = true,
-    },
+var parseManifest = Fn.new {|path|
+  var content = Hk.read(path)
+  if (content == null) Hk.die("Błąd: nie znaleziono pliku manifestu wersji: " + path + "\n")
+  var tools = {}
+  var inTools = false
+  for (raw in Hk.lines(content)) {
+    var line = Hk.trim(raw)
+    if (line.startsWith("[") && line.endsWith("]")) {
+      var name = line.trim("[]")
+      if (name != "" && !name.contains(" ") && !name.contains("[") && !name.contains("]")) {
+        inTools = name == "tools"
+        continue
+      }
+    }
+    if (!inTools || !line.startsWith("->")) continue
+    var rest = Hk.trim(Hk.slice(line, 2, line.bytes.count))
+    var arrow = rest.indexOf("=>")
+    if (arrow < 0) continue
+    var name = Hk.trim(Hk.slice(rest, 0, arrow))
+    var ver = Hk.trim(Hk.slice(rest, arrow + 2, rest.bytes.count))
+    if (name.startsWith("\"") && name.endsWith("\"") && name.count > 2) {
+      name = name.trim("\"")
+    } else if (name.contains(" ")) {
+      continue
+    }
+    if (name != "" && ver != "" && !ver.contains(" ") && !ver.contains("\t")) tools[name] = ver
+  }
+  return tools
 }
 
-local function print_help()
-    io.write([[
-Użycie: lua5.5 build.lua [FLAGA]
+var MANIFEST_TOOLS = parseManifest.call(MANIFEST_PATH)
+
+// Parsuje sekcję [tools] z packages/manifest.hk do zwykłej tabeli
+// { ["nazwa narzędzia"] = "wersja", ... }. Obsługuje zarówno klucze
+// w cudzysłowie ("Hacker Term"), jak i gołe (hacker, hnm, ...).
+
+// UWAGA: klucz gołego (bez cudzysłowu) wpisu to PO PROSTU "cokolwiek
+// bez spacji" (%S+), NIE tylko [%w_%-]+ jak poprzednio -- realne
+// nazwy narzędzi w tym ekosystemie zawierają znaki spoza
+// litery/cyfry/podkreślnika/myślnika (np. "H#"), więc węższa klasa
+// znaków po cichu GUBIŁA takie wpisy (linia nie pasowała do ŻADNEGO
+// z dwóch wzorców i była pomijana bez ostrzeżenia -- potem
+// manifest_version() wywalał się "brak wpisu", mimo że linia W
+// PLIKU realnie istniała).
+
+// Lista WSZYSTKICH wpisów, które build.wren obsługuje -- dokładnie te, które
+// są w packages/manifest.hk i tylko one. Walidacja działa w obie strony:
+//   * wpis w manifeście, którego build.wren nie zna  -> błąd (nowy wpis
+//     trzeba najpierw obsłużyć w build.wren, żeby nie został po cichu
+//     zignorowany),
+//   * wpis znany build.wren, a nieobecny w manifeście -> błąd (żeby build.wren
+//     nie czytał ani nie pobierał niczego, czego manifest nie definiuje).
+var KNOWN_MANIFEST_ENTRIES = [
+  // Zwraca wersję narzędzia z manifestu albo przerywa build z jasnym
+  // komunikatem, jeśli brakuje wpisu (lepiej wywalić się od razu na
+  // starcie, niż pobrać/skopiować coś z pustą/nil wersją w środku builda).
+
+  // Kategoria: HackerOS-Apps
+  "HackerOS Store", "Hacker Launcher", "Proton Manager", "Hacker Term",
+  "HackerOS Welcome", "hacker", "hnm", "Hacker Lang", "hpm", "chker",
+  // Kategoria: /usr/bin
+
+  // Kategoria: HackerOS-Games
+  "getit", "HackerOS Steam", "hsh", "ngt", "hedit", "HackerOS Games",
+  // Kategoria: gaming-cli (edycja --gaming)
+  // Kategoria: hammer (edycja --atomic, oraz --container -- patrz
+  // step_container_pre_build)
+
+  // Narzędzia dodatkowe tylko dla --container (czytane tu, bo manifest jest
+  // walidowany w całości na starcie -- wszystkie wpisy muszą istnieć zawsze).
+  "gaming-cli", "hammer", "HackerScript", "H#", "bit", "HackerOS Builder",
+  // Hacker Mode (tylko edycja --gaming, patrz step_download_hacker_mode).
+  "Hacker Mode", "HWDE"
+]
+
+var validateManifest = Fn.new {
+  var failed = false
+  for (name in KNOWN_MANIFEST_ENTRIES) {
+    if (!MANIFEST_TOOLS.containsKey(name)) {
+      Hk.err("Błąd: build.wren oczekuje wpisu \"" + name + "\" w sekcji [tools] pliku " + MANIFEST_PATH + "\n")
+      failed = true
+    }
+  }
+  for (name in MANIFEST_TOOLS.keys) {
+    if (!KNOWN_MANIFEST_ENTRIES.contains(name)) {
+      Hk.err("Błąd: wpis \"" + name + "\" z " + MANIFEST_PATH + " nie jest obsługiwany przez build.wren " +
+             "(dodaj jego obsługę i wpis w KNOWN_MANIFEST_ENTRIES)\n")
+      failed = true
+    }
+  }
+  if (failed) Process.exit(1)
+}
+validateManifest.call()
+
+var V = MANIFEST_TOOLS
+
+// ── sciezki ──
+// HWDE (tylko edycja --hwde, patrz step_hwde_pre_build). Wersja z
+// manifestu zawiera już prefiks "v" (np. v0.2) i jest też nazwą tagu
+// wydania w repo HWDE: .../releases/download/<VER_HWDE>/hwde
+
+// =====================================================================
+// ŚCIEŻKI DOCELOWE
+// =====================================================================
+var TARGET_SHARE = "config/includes.chroot_after_packages/usr/share"
+var TARGET_APPS = TARGET_SHARE + "/HackerOS/Scripts/HackerOS-Apps"
+var TARGET_BIN = "config/includes.chroot_after_packages/usr/bin"
+var REPO_TMP = "/tmp/HackerOS-Updates"
+var APPLICATIONS_DIR = TARGET_SHARE + "/applications"
+var STEAM_BIN_DIR = TARGET_SHARE + "/HackerOS/Scripts/Steam/bin"
+var GAMES_DIR = TARGET_SHARE + "/HackerOS/Scripts/HackerOS-Games"
+var ETC_SKEL = "config/includes.chroot_after_packages/etc/skel"
+var HACKEROS_SKEL = ETC_SKEL + "/.hackeros"
+var HACKER_SKEL_DIR = HACKEROS_SKEL + "/hacker"
+var HNM_SKEL_DIR = HACKEROS_SKEL + "/hnm"
+var USR_LIB = "config/includes.chroot_after_packages/usr/lib"
+var USR_LOCAL_BIN = "config/includes.chroot_after_packages/usr/local/bin"
+var USR_LIBEXEC = "config/includes.chroot_after_packages/usr/libexec"
+var ETC_HAMMER_DIR = "config/includes.chroot_after_packages/etc/hammer"
+var PACKAGES_CHROOT = "config/packages.chroot"
+var LANG_TMP = "/tmp/Hacker-Lang"
+var HAMMER_TMP = "/tmp/HackerOS-Hammer"
+var CONFIG_DIR = "config"
+var GAMING_HELPERS_SRC = "helpers/gaming"
+// Edycja --hwde: helpery, repo źródłowe i katalogi tymczasowe.
+var HWDE_HELPERS_SRC = "helpers/HWDE"
+var HWDE_REPO_URL = "https://github.com/HackerOS-Linux-System/HWDE.git"
+var HWDE_RELEASES_URL = "https://github.com/HackerOS-Linux-System/HWDE/releases/download"
+var HWDE_TMP = "/tmp/HWDE"
+var HWDE_TOOLS_TMP = "/tmp/HWDE-tools"
+var HWDE_TOOLS_BIN = HWDE_TOOLS_TMP + "/bin"
+var PACKAGE_LISTS_DIR = "config/package-lists"
+// Nasza własna grafika (marka HackerOS), podmieniana na miejscu domyślnego
+// tła bootloadera live-build (patrz step_apply_boot_splash niżej).
+var OUR_SPLASH = "packages/splash.svg"
+// Katalog, w którym live-build trzyma szablony bootloaderów po
+// zainstalowaniu pakietu (patrz: dpkg -L live-build | grep bootloaders).
+var LB_BOOTLOADERS_DIR = "/usr/share/live/build/bootloaders"
+// Główny, wspólny plik źródłowy tła (isolinux/syslinux + grub-pc/grub-efi
+// korzystają z niego podczas konwersji do właściwych formatów przy "lb build").
+var SYSTEM_SPLASH = LB_BOOTLOADERS_DIR + "/splash.svg"
+var GH = "https://github.com/HackerOS-Linux-System/"
+
+// ── edycje (server = placeholder) ──
+// =====================================================================
+// DEFINICJE EDYCJI (FLAG WIERSZA POLECEŃ)
+// =====================================================================
+// Każda edycja to jedna flaga --nazwa.
+//
+// Pola:
+//   build_script - skrypt Lua uruchamiany na końcu zamiast domyślnego
+//                   build/build-hackeros (jeśli nie podano, używany jest
+//                   domyślny skrypt).
+//   placeholder  - jeśli true, edycja nie ma jeszcze własnej logiki i
+//                   zachowuje się jak build domyślny (z informacją w logu).
+//   pre_build    - nazwa dodatkowego kroku (funkcji) wykonywanego po
+//                   wszystkich standardowych krokach, a przed
+//                   uruchomieniem skryptu budującego. Klucz odnosi się do
+//                   wpisu w tabeli EDITION_PRE_BUILD zdefiniowanej niżej.
+var EDITIONS = [
+  "gaming", "blue", "hydra", "lts", "gnome", "xfce", "atomic", "nvidia",
+  "cybersecurity", "cybersecurity-default", "container", "hwde", "server"
+]
+
+var printHelp = Fn.new {
+  System.write("""
+Użycie: wren build.wren [FLAGA]
 
 Bez flagi - standardowy build HackerOS (official).
 
@@ -416,1222 +248,975 @@ Opcje dodatkowe (nie są edycjami):
                               "bit build --release". Odpowiednik: HWDE_FROM_SOURCE=1.
                               HWDE_REF=<branch|tag> wybiera, co sklonować (domyślnie
                               domyślny branch repo HWDE).
-
-]])
-end
-
--- Opcje dodatkowe (nie-edycje). Na razie tylko from_source dla --hwde.
-local OPTIONS = { from_source = false }
-
--- Parsuje argumenty wiersza poleceń i zwraca nazwę wybranej edycji
--- (lub nil, jeśli nie podano żadnej flagi).
-local function parse_flag(argv)
-    local selected = nil
-    for i = 1, #argv do
-        local a = argv[i]
-        local flag = a:match("^%-%-(.+)$")
-        if flag == "help" then
-            print_help()
-            os.exit(0)
-        elseif flag == "from-source" then
-            OPTIONS.from_source = true
-        elseif flag then
-            if not EDITIONS[flag] then
-                io.stderr:write("Błąd: nieznana flaga: --" .. flag .. "\n")
-                print_help()
-                os.exit(1)
-            end
-            if selected then
-                io.stderr:write("Błąd: można podać tylko jedną flagę edycji naraz (już wybrano --" ..
-                                 selected .. ", otrzymano --" .. flag .. ")\n")
-                os.exit(1)
-            end
-            selected = flag
-        else
-            io.stderr:write("Ostrzeżenie: nieznany argument, ignoruję: " .. a .. "\n")
-        end
-    end
-
-    if OPTIONS.from_source and selected ~= "hwde" then
-        io.stderr:write("Błąd: --from-source ma sens wyłącznie razem z --hwde\n")
-        os.exit(1)
-    end
-
-    return selected
-end
-
--- =====================================================================
--- KROK 1: KLONOWANIE HackerOS-Updates I KOPIOWANIE ZAWARTOŚCI
--- =====================================================================
-
-local function step_clone_updates_repo()
-    heading("Klonowanie HackerOS-Updates")
-    clone("https://github.com/HackerOS-Linux-System/HackerOS-Updates.git", REPO_TMP)
-
-    mkdirp(TARGET_SHARE)
-    mkdirp(TARGET_APPS)
-    mkdirp(TARGET_BIN)
-
-    heading("Kopiowanie tapet (wallpaper-updates/wallpapers) i katalogu HackerOS")
-    local wallpapers_src = REPO_TMP .. "/wallpaper-updates/wallpapers"
-    if isdir(wallpapers_src) then
-        -- Kopiujemy cały katalog "wallpapers" (a nie tylko jego zawartość),
-        -- żeby w TARGET_SHARE powstał podkatalog usr/share/wallpapers.
-        sh("cp -r " .. quote(wallpapers_src) .. " " .. quote(TARGET_SHARE))
-    else
-        io.write("Ostrzeżenie: Nie znaleziono katalogu " .. wallpapers_src .. "\n")
-    end
-
-    if isdir(REPO_TMP .. "/HackerOS") then
-        sh("cp -r " .. quote(REPO_TMP .. "/HackerOS") .. " " .. quote(TARGET_SHARE))
-    end
-end
-
--- =====================================================================
--- KROK 2: POBIERANIE APLIKACJI DO HackerOS-Apps
--- =====================================================================
-
-local function step_download_apps()
-    heading("Pobieranie aplikacji do HackerOS-Apps")
-
-    local apps = {
-        { name = "HackerOS-Store",   repo = "HackerOS-Store",     ver = VER_STORE },
-        { name = "Hacker_Launcher",  repo = "Hacker_Launcher",    ver = VER_LAUNCHER },
-        { name = "proton-manager",   repo = "Proton-Manager",     ver = VER_PROTON },
-        { name = "Hacker-Term",      repo = "Hacker-Term",        ver = VER_TERM },
-        { name = "HackerOS-Welcome", repo = "HackerOS-Welcome",   ver = VER_WELCOME },
-    }
-
-    for _, app in ipairs(apps) do
-        local url  = "https://github.com/HackerOS-Linux-System/" .. app.repo ..
-                     "/releases/download/" .. app.ver .. "/" .. app.name
-        local dest = TARGET_APPS .. "/" .. app.name
-        download(url, dest)
-        chmodx(dest)
-    end
-end
-
--- =====================================================================
--- KROK 3: POBIERANIE NARZĘDZI SYSTEMOWYCH DO /usr/bin
--- =====================================================================
-
--- W trybie --gaming pomijamy pobieranie hackeros-steam (zastępowanego
--- przez narzędzia gaming-cli).
-local function step_download_bin_tools(edition)
-    heading("Pobieranie narzędzi systemowych do /usr/bin")
-
-    local tools = {
-        { name = "hacker",         repo = "Hacker-CLI-Tool",             ver = VER_CLI },
-        { name = "hnm",            repo = "HackerOS-Nix-Manager",        ver = VER_NIX },
-        { name = "hl",             repo = "Hacker-Lang",                 ver = VER_LANG },
-        { name = "hpm",            repo = "HackerOS-Package-Manager",    ver = VER_HPM },
-        { name = "chker",          repo = "chker",                       ver = VER_CHKER },
-        { name = "getit",          repo = "getit",                       ver = VER_GETIT },
-        { name = "hackeros-steam", repo = "HackerOS-Steam",              ver = VER_STEAM },
-        { name = "hsh",            repo = "hsh",                         ver = VER_HSH },
-        { name = "ngt",            repo = "ngt",                         ver = VER_NGT },
-        { name = "hedit",          repo = "hedit",                       ver = VER_HEDIT },
-    }
-
-    for _, tool in ipairs(tools) do
-        if edition == "gaming" and tool.name == "hackeros-steam" then
-            io.write("Tryb --gaming: pomijam pobieranie " .. tool.name .. "\n")
-        else
-            local url  = "https://github.com/HackerOS-Linux-System/" .. tool.repo ..
-                         "/releases/download/" .. tool.ver .. "/" .. tool.name
-            local dest = TARGET_BIN .. "/" .. tool.name
-            download(url, dest)
-            chmodx(dest)
-        end
-    end
-end
-
--- =====================================================================
--- KROK 4: ROZPAKOWYWANIE ARCHIWÓW
--- =====================================================================
-
-local function step_extract_archives()
-    heading("Rozpakowywanie archiwów")
-
-    -- Archiwum leży bezpośrednio w etc/skel/oh-my-zsh.tar.gz (NIE w
-    -- podkatalogu .config/) i już zawiera w sobie katalog ".oh-my-zsh/"
-    -- jako wpis najwyższego poziomu - wystarczy więc rozpakować je od
-    -- razu do ETC_SKEL, żeby powstało config/.../etc/skel/.oh-my-zsh/.
-    local zsh_archive = ETC_SKEL .. "/oh-my-zsh.tar.gz"
-    if exists(zsh_archive) then
-        sh("tar -xzf " .. quote(zsh_archive) .. " -C " .. quote(ETC_SKEL))
-        sh("rm " .. quote(zsh_archive))
-    else
-        io.write("Ostrzeżenie: Nie znaleziono archiwum " .. zsh_archive .. "\n")
-    end
-
-    local icons_archive = TARGET_SHARE .. "/icons.tar.gz"
-    if exists(icons_archive) then
-        sh("tar -xzf " .. quote(icons_archive) .. " -C " .. quote(TARGET_SHARE))
-        sh("rm " .. quote(icons_archive))
-    else
-        io.write("Ostrzeżenie: Nie znaleziono archiwum " .. icons_archive .. "\n")
-    end
-end
-
--- =====================================================================
--- KROK 5: KOPIOWANIE PLIKÓW .desktop
--- =====================================================================
-
--- Pliki .desktop, które trafiają razem z resztą do APPLICATIONS_DIR, ale
--- mają zostać z niego usunięte (np. bo odpowiadające im aplikacje nie są
--- (jeszcze) częścią tego builda).
-local DESKTOP_FILES_TO_REMOVE = {
-    "hdev.desktop",
-    "HackerOS-Studio.desktop",
-    "HackerOS-System-Monitor.desktop",
+""" + "\n\n")
 }
 
-local function step_copy_desktop_files()
-    heading("Kopiowanie plików .desktop do usr/share/applications")
+// Edycje cybersecurity / cybersecurity-default nie są budowane na
+// branchu "official" - ich skrypty budujące (build-hackeros-cybersecurity*)
+// żyją na branchu "cybersecurity", stąd workflow CI dla tych edycji
+// checkoutuje osobny branch (patrz .github/workflows/build.yml).
 
-    local desktop_src = REPO_TMP .. "/desktop-files"
-    if isdir(desktop_src) then
-        mkdirp(APPLICATIONS_DIR)
-        sh("cp " .. desktop_src .. "/"  .. "*.desktop " .. quote(APPLICATIONS_DIR) ..
-           " 2>/dev/null || true", true)
-    else
-        io.write("Ostrzeżenie: Nie znaleziono katalogu " .. desktop_src .. "\n")
-    end
+// Edycja HWDE: identyczna jak official, ale zamiast KDE Plasma ma
+// środowisko HWDE (HackerOS Wayland Desktop Environment) na labwc.
+// HWDE można dostarczyć na dwa sposoby (patrz step_hwde_pre_build):
+//   domyślnie     - gotowa binarka z wydania GitHub (wersja z manifest.hk),
+//   --from-source - klon repo HWDE + bit build --release.
 
-    heading("Usuwanie niechcianych plików .desktop z usr/share/applications")
-    for _, name in ipairs(DESKTOP_FILES_TO_REMOVE) do
-        local path = APPLICATIONS_DIR .. "/" .. name
-        if exists(path) then
-            sh("rm -f " .. quote(path))
-        else
-            io.write("Ostrzeżenie: Nie znaleziono pliku do usunięcia: " .. path .. "\n")
-        end
-    end
-end
+// Edycja Server: na razie placeholder (bez własnego build_script ani
+// pre_build) - katalog helpers/server istnieje już w repo (patrz
+// helpers/server/package-lists/live.list.chroot), ale dedykowana
+// logika (własny build/build-hackeros-server, kopiowanie
+// helpers/server do config/ itd.) zostanie dodana w przyszłości.
+// Do tego czasu --server zachowuje się jak build domyślny (z
+// ostrzeżeniem w logu - patrz step_run_build).
 
--- =====================================================================
--- KROK 6: SPRZĄTANIE KATALOGU TYMCZASOWEGO HackerOS-Updates
--- =====================================================================
+// Opcje dodatkowe (nie-edycje). Na razie tylko from_source dla --hwde.
+var OPTIONS = { "from_source": false }
 
-local function step_cleanup_updates_repo()
-    heading("Czyszczenie katalogu tymczasowego HackerOS-Updates")
-    rmrf(REPO_TMP)
-end
-
--- =====================================================================
--- KROK 7: POBIERANIE NAJNOWSZEJ WERSJI VIVALDI
--- =====================================================================
-
-local function step_download_vivaldi(edition)
-    if edition == "cybersecurity" or edition == "cybersecurity-default" then
-        heading("Tryb --" .. edition .. ": pomijam pobieranie przeglądarki Vivaldi")
-        return
-    end
-
-    heading("Sprawdzanie najnowszej wersji Vivaldi w internecie")
-
-    local url_base = "https://vivaldi.com/download/vivaldi-stable_amd64.deb"
-    local url_effective = capture(
-        "curl -sIL -o /dev/null -w \"%{url_effective}\" " .. quote(url_base)
-    )
-    local file_name = url_effective:match("([^/]+)$")
-    local target_file = PACKAGES_CHROOT .. "/" .. file_name
-
-    io.write("Najnowszy adres URL: " .. url_effective .. "\n")
-    io.write("Docelowy plik: " .. target_file .. "\n")
-
-    if exists(target_file) then
-        io.write("Plik " .. file_name .. " już istnieje w " .. PACKAGES_CHROOT .. ". Jest aktualny.\n")
-        return
-    end
-
-    if isdir(PACKAGES_CHROOT) then
-        sh("find " .. quote(PACKAGES_CHROOT) ..
-           " -type f -name 'vivaldi-stable*.deb' ! -name " .. quote(file_name) .. " -delete",
-           true)
-    end
-
-    mkdirp(PACKAGES_CHROOT)
-
-    io.write("Pobieranie najnowszej wersji Vivaldi...\n")
-    download(url_effective, target_file)
-    io.write("Gotowe! Plik .deb został zapisany w: " .. target_file .. "\n")
-end
-
--- =====================================================================
--- KROK 8: NARZĘDZIA Hacker-CLI-Tool DO ~/.hackeros/hacker
--- =====================================================================
-
-local function step_download_hackeros_hacker_tools()
-    heading("Pobieranie narzędzi Hacker-CLI-Tool do .hackeros/hacker")
-
-    mkdirp(HACKER_SKEL_DIR)
-
-    local binaries = {
-        "apt-frontend",
-        "hacker-docs",
-        "hacker-help",
-        "hacker-repair",
-        "hacker-select",
-        "HackerOS-Updater",
-        "update-system",
+// Parsuje argumenty wiersza poleceń i zwraca nazwę wybranej edycji
+// (lub nil, jeśli nie podano żadnej flagi).
+var parseFlag = Fn.new {|argv|
+  var selected = null
+  for (a in argv) {
+    var flag = a.startsWith("--") && a.bytes.count > 2 ? Hk.slice(a, 2, a.bytes.count) : null
+    if (flag == "help") {
+      printHelp.call()
+      Process.exit(0)
+    } else if (flag == "from-source") {
+      OPTIONS["from_source"] = true
+    } else if (flag != null) {
+      if (!EDITIONS.contains(flag)) {
+        Hk.err("Błąd: nieznana flaga: --" + flag + "\n")
+        printHelp.call()
+        Process.exit(1)
+      }
+      if (selected != null) {
+        Hk.die("Błąd: można podać tylko jedną flagę edycji naraz (już wybrano --" +
+               selected + ", otrzymano --" + flag + ")\n")
+      }
+      selected = flag
+    } else {
+      Hk.err("Ostrzeżenie: nieznany argument, ignoruję: " + a + "\n")
     }
-
-    for _, name in ipairs(binaries) do
-        local url  = "https://github.com/HackerOS-Linux-System/Hacker-CLI-Tool/releases/download/" ..
-                     VER_CLI .. "/" .. name
-        local dest = HACKER_SKEL_DIR .. "/" .. name
-        download(url, dest)
-        chmodx(dest)
-    end
-end
-
--- =====================================================================
--- KROK 9: BINARKI STEAM (gui, tui)
--- =====================================================================
-
--- W trybie --gaming pomijamy Steam całkowicie (zastępowanego przez
--- narzędzia gaming-cli).
-local function step_download_steam_bin(edition)
-    if edition == "gaming" then
-        heading("Tryb --gaming: pomijam pobieranie binarek Steam (gui, tui)")
-        return
-    end
-
-    heading("Pobieranie binarek Steam (gui, tui)")
-
-    mkdirp(STEAM_BIN_DIR)
-
-    for _, name in ipairs({ "gui", "tui" }) do
-        local url  = "https://github.com/HackerOS-Linux-System/HackerOS-Steam/releases/download/" ..
-                     VER_STEAM .. "/" .. name
-        local dest = STEAM_BIN_DIR .. "/" .. name
-        download(url, dest)
-        chmodx(dest)
-    end
-end
-
--- =====================================================================
--- KROK 10: BINARKI HackerOS-Games
--- =====================================================================
-
-local function step_download_games()
-    heading("Pobieranie binarek HackerOS-Games")
-
-    mkdirp(GAMES_DIR)
-
-    local files = {
-        "bark-squadron",
-        "bit-jump.love",
-        "cosmonaut.love",
-        "HackerOS-Games",
-        "starblaster",
-        "the-racer",
-    }
-
-    for _, name in ipairs(files) do
-        local url  = "https://github.com/HackerOS-Linux-System/HackerOS-Games/releases/download/" ..
-                     VER_GAMES .. "/" .. name
-        local dest = GAMES_DIR .. "/" .. name
-        download(url, dest)
-        chmodx(dest)
-    end
-end
-
--- =====================================================================
--- KROK 11: KLON Hacker-Lang -> main-libs
--- =====================================================================
-
-local function step_hacker_lang()
-    heading("Klonowanie Hacker-Lang i instalacja main-libs")
-
-    clone("https://github.com/HackerOS-Linux-System/Hacker-Lang.git", LANG_TMP)
-
-    local lang_lib_target = USR_LIB .. "/HackerOS/Hacker-Lang"
-    mkdirp(lang_lib_target)
-    if isdir(LANG_TMP .. "/main-libs") then
-        sh("cp -r " .. quote(LANG_TMP .. "/main-libs") .. "/. " .. quote(lang_lib_target))
-    else
-        io.write("Ostrzeżenie: Nie znaleziono katalogu main-libs w Hacker-Lang\n")
-    end
-
-    rmrf(LANG_TMP)
-end
-
--- =====================================================================
--- KROK 12: .hackeros/hnm -> version.hacker
--- =====================================================================
-
-local function step_hnm_skel()
-    heading("Tworzenie .hackeros/hnm i pobieranie version.hacker")
-
-    mkdirp(HNM_SKEL_DIR)
-    -- Uwaga: adres podany jako link do widoku pliku na GitHubie ("blob") nie zwraca
-    -- surowej zawartości pliku, dlatego pobieramy z raw.githubusercontent.com.
-    local url = "https://raw.githubusercontent.com/HackerOS-Linux-System/HackerOS-Nix-Manager/main/version.hacker"
-    download(url, HNM_SKEL_DIR .. "/version.hacker")
-end
-
--- =====================================================================
--- KROK 13: (usunięty) - build.lua nigdzie nie tworzy venv Pythona
--- =====================================================================
--- Wcześniej ten krok tworzył ~/.hackeros/venv (python3.13 -m venv + pip).
--- Python został porzucony w projektach HackerOS, więc build nie tworzy
--- żadnego venv-a ani nie uruchamia pip/python3.13. Zostaje tylko katalog
--- szkieletu .hackeros (używany przez kroki hacker-lang / hnm).
-
-local function step_ensure_hackeros_skel()
-    mkdirp(HACKEROS_SKEL)
-end
-
--- =====================================================================
--- KROK 14: CHMOD DLA WYBRANYCH PLIKÓW STATYCZNYCH
--- =====================================================================
-
-local function step_chmod_static_files()
-    heading("Nadawanie uprawnień wykonywalnych wybranym plikom")
-
-    chmodx_if_exists(USR_LIBEXEC .. "/hackeros-motd")
-    chmodx_if_exists(USR_LOCAL_BIN .. "/podhome")
-    chmodx_if_exists(USR_LOCAL_BIN .. "/podtemp")
-end
-
--- =====================================================================
--- FUNKCJA POMOCNICZA: KOPIOWANIE KATALOGU helpers/<edycja> DO config/
--- =====================================================================
-
--- Kopiuje całą zawartość podanego katalogu helperów do config/.
--- use_sudo == true -> polecenie jest poprzedzone "sudo" (zgodnie z
--- wymaganiami niektórych edycji).
-local function copy_helper_dir(src, use_sudo)
-    heading("Kopiowanie " .. src .. " do config/")
-
-    if isdir(src) then
-        mkdirp(CONFIG_DIR)
-        local prefix = use_sudo and "sudo " or ""
-        sh(prefix .. "cp -r " .. quote(src) .. "/. " .. quote(CONFIG_DIR))
-    else
-        io.write("Ostrzeżenie: Nie znaleziono katalogu " .. src .. "\n")
-    end
-end
-
--- =====================================================================
--- KROK 15 (TYLKO --gaming): KOPIOWANIE helpers/gaming/* DO config/
--- =====================================================================
-
-local function step_copy_gaming_helpers()
-    heading("Tryb --gaming: kopiowanie helpers/gaming do config/")
-    copy_helper_dir(GAMING_HELPERS_SRC, false)
-end
-
--- =====================================================================
--- KROK 16 (TYLKO --gaming): BINARKI gaming-cli DO /usr/bin
--- =====================================================================
-
-local function step_download_gaming_cli_tools()
-    heading("Tryb --gaming: pobieranie binarek gaming-cli do /usr/bin")
-
-    mkdirp(TARGET_BIN)
-
-    local tools = { "gamescope-manager", "gaming", "gaming-cli" }
-
-    for _, name in ipairs(tools) do
-        local url  = "https://github.com/HackerOS-Linux-System/gaming-cli/releases/download/" ..
-                     VER_GAMING .. "/" .. name
-        local dest = TARGET_BIN .. "/" .. name
-        download(url, dest)
-        chmodx(dest)
-    end
-end
-
--- =====================================================================
--- KROK 17 (TYLKO --gaming): HACKER MODE
--- =====================================================================
-
--- Pobiera binarkę Hacker-Mode oraz pliki sesji z repo Hacker-Mode:
---   binarka  -> /usr/bin/Hacker-Mode
---   scripts/hacker-mode.desktop          -> /usr/share/wayland-sessions/
---   scripts/hacker-mode-wrapper.desktop  -> /usr/share/applications/
---   scripts/hacker-mode-session          -> /usr/bin/ (wykonywalny)
--- Wersja z packages/manifest.hk ("Hacker Mode", z prefiksem "v").
--- Pliki ze scripts/ pobierane z raw.githubusercontent.com (adres "blob"
--- zwraca stronę HTML, nie zawartość pliku).
-local function step_download_hacker_mode()
-    heading("Tryb --gaming: pobieranie Hacker Mode")
-
-    local wayland_sessions = TARGET_SHARE .. "/wayland-sessions"
-    mkdirp(TARGET_BIN)
-    mkdirp(wayland_sessions)
-    mkdirp(APPLICATIONS_DIR)
-
-    local bin_dest = TARGET_BIN .. "/Hacker-Mode"
-    download("https://github.com/HackerOS-Linux-System/Hacker-Mode/releases/download/" ..
-             VER_HACKER_MODE .. "/Hacker-Mode", bin_dest)
-    chmodx(bin_dest)
-
-    local raw = "https://raw.githubusercontent.com/HackerOS-Linux-System/Hacker-Mode/main/scripts/"
-
-    local session_desktop = wayland_sessions .. "/hacker-mode.desktop"
-    download(raw .. "hacker-mode.desktop", session_desktop)
-    sh("chmod 644 " .. quote(session_desktop))
-
-    local wrapper_desktop = APPLICATIONS_DIR .. "/hacker-mode-wrapper.desktop"
-    download(raw .. "hacker-mode-wrapper.desktop", wrapper_desktop)
-    sh("chmod 644 " .. quote(wrapper_desktop))
-
-    local session_script = TARGET_BIN .. "/hacker-mode-session"
-    download(raw .. "hacker-mode-session", session_script)
-    chmodx(session_script)
-end
-
--- =====================================================================
--- DODATKOWE KROKI PRE-BUILD DLA POSZCZEGÓLNYCH EDYCJI
--- =====================================================================
-
--- --hydra: kopiowanie helpers/hydra do config/ (bez sudo)
-local function step_hydra_pre_build()
-    heading("Tryb --hydra: dodatkowe operacje")
-    copy_helper_dir("helpers/hydra", false)
-end
-
--- --lts: kopiowanie helpers/lts do config/ (sudo cp -r)
-local function step_lts_pre_build()
-    heading("Tryb --lts: dodatkowe operacje")
-    copy_helper_dir("helpers/lts", true)
-end
-
--- --gnome: kopiowanie helpers/gnome do config/ (sudo cp -r)
-local function step_gnome_pre_build()
-    heading("Tryb --gnome: dodatkowe operacje")
-    copy_helper_dir("helpers/gnome", true)
-end
-
--- --xfce: kopiowanie helpers/xfce do config/ (sudo cp -r)
-local function step_xfce_pre_build()
-    heading("Tryb --xfce: dodatkowe operacje")
-    copy_helper_dir("helpers/xfce", true)
-end
-
--- --nvidia: kopiowanie helpers/NVIDIA do config/ (bez sudo)
-local function step_nvidia_pre_build()
-    heading("Tryb --nvidia: dodatkowe operacje")
-    copy_helper_dir("helpers/NVIDIA", false)
-end
-
--- --atomic: klonowanie hammer i przeniesienie repo-HackerOS do /etc/hammer
-local function step_atomic_hammer_repo()
-    heading("Tryb --atomic: klonowanie hammer i przenoszenie repo-HackerOS do /etc/hammer")
-
-    clone("https://github.com/HackerOS-Linux-System/hammer.git", HAMMER_TMP)
-
-    local src_dir = HAMMER_TMP .. "/repo-HackerOS"
-
-    if isdir(src_dir) then
-        mkdirp(ETC_HAMMER_DIR)
-        sh("mv " .. quote(src_dir) .. " " .. quote(ETC_HAMMER_DIR .. "/repo-HackerOS"))
-    else
-        io.write("Ostrzeżenie: Nie znaleziono katalogu " .. src_dir .. " w sklonowanym repo hammer\n")
-    end
-
-    rmrf(HAMMER_TMP)
-end
-
--- --atomic: instalacja samego Hammer (bez Hammer Store), repo-HackerOS w
--- /etc/hammer, helpers/atomic. HackerOS-Store.desktop ZOSTAJE (klasyczny
--- branding Store) - edycja atomic używa silnika Hammer "pod spodem", ale
--- nie pokazuje osobnej aplikacji/ikony "Hammer Store".
-local function step_atomic_pre_build()
-    heading("Tryb --atomic: dodatkowe operacje")
-
-    -- Binarka hammer (BEZ hammer-store - edycja atomic nie ma osobnej
-    -- aplikacji Hammer Store, tylko klasyczny HackerOS-Store).
-    mkdirp(TARGET_BIN)
-    do
-        local name = "hammer"
-        local url  = "https://github.com/HackerOS-Linux-System/hammer/releases/download/" ..
-                     VER_HAMMER .. "/" .. name
-        local dest = TARGET_BIN .. "/" .. name
-        download(url, dest)
-        chmodx(dest)
-    end
-
-    -- repo-HackerOS z klonu hammer -> /etc/hammer
-    step_atomic_hammer_repo()
-
-    -- helpers/atomic -> config/
-    copy_helper_dir("helpers/atomic", false)
-end
-
--- =====================================================================
--- --container: KONTENER ROBOCZY HackerOS-Builder
--- =====================================================================
--- W odróżnieniu od --atomic (obraz OCI atomowy + ISO instalacyjne),
--- --container przygotowuje strukturę config/ dla "hackeros-builder build
--- container" -- zwykły kontener roboczy (podman/docker), bez hammer, bez
--- ISO, bez usuwania apt/apt-get z rootfs (patrz ProjectTypeContainer w
--- repo HackerOS-Builder, internal/config/config.go). main() już wykonuje
--- dla TEJ edycji dokładnie te same kroki bazowe co dla official (klon
--- HackerOS-Updates, HackerOS-Apps, narzędzia /usr/bin, gry, Hacker-Lang,
--- ... ) -- ta funkcja dokłada WYŁĄCZNIE to, co jest
--- specyficzne dla kontenera.
-
--- Ścieżka pliku źródłowego z listą pakietów kontenera -- ZWYKŁY, płaski
--- plik (jedna nazwa pakietu na linię, komentarze "#" dozwolone), NIE w
--- formacie *.list.chroot. Dostarczany osobno (poza tym repo w chwili
--- pisania tego kodu) -- patrz KROK "lista pakietów" niżej, który go
--- konwertuje do formatu jakiego oczekuje hackeros-builder.
-local CONTAINER_PACKAGE_LIST_SRC = "helpers/container/package-lists"
-local PACKAGE_LISTS_DIR          = "config/package-lists"
-local CONTAINER_PACKAGE_LIST_DST = PACKAGE_LISTS_DIR .. "/99-container.list.chroot"
-
--- Usuwa config/package-lists/live.list.chroot, cały katalog
--- includes.chroot_after_packages/etc/calamares ORAZ hooki
--- hooks/normal/user-setup.hook.chroot i
--- hooks/live/plymouth-spinner-theme.hook.chroot -- wszystkie cztery są
--- elementami PEŁNEGO środowiska graficznego (live-build/atomic),
--- kompletnie nieodpowiednimi dla zwykłego, headless kontenera roboczego.
---
--- Dlaczego CAŁY live.list.chroot, nie tylko wpisy calamares (jak robi to
--- build/build-hackeros-atomic dla edycji --atomic): live.list.chroot to
--- lista pakietów PEŁNEGO środowiska graficznego (plasma-desktop, sddm,
--- dolphin, kate, ...) przygotowana pod live-build/atomic -- kompletnie
--- nieodpowiednia dla zwykłego, headless kontenera roboczego. Jedynym
--- źródłem prawdy o pakietach kontenera ma być
--- CONTAINER_PACKAGE_LIST_DST (skopiowany z helpers/container/package-lists
--- w step_container_package_list) -- hackeros-builder scala WSZYSTKIE
--- pliki *.list.chroot w config/package-lists/ bezwarunkowo (patrz
--- internal/liveparse/project.go w repo hackeros-builder), więc
--- live.list.chroot musi zniknąć z tego katalogu PRZED wywołaniem
--- hackeros-buildera, inaczej te ~50 pakietów środowiska graficznego
--- trafiłoby do kontenera obok właściwej listy.
---
--- Usunięcie samego pliku (repo jest i tak świeżym checkoutem w CI, więc
--- nic globalnie nie psuje) jest prostsze i solidniejsze niż filtrowanie
--- linii, i przy okazji całkowicie eliminuje potrzebę osobnego wykluczania
--- "calamares"/"calamares-settings-debian" z tej listy -- nie ma jej już
--- wcale.
---
--- Katalog includes.chroot_after_packages/etc/calamares usuwamy mimo to,
--- jako dodatkowe zabezpieczenie (np. gdyby package-list kontenera
--- kiedyś przypadkiem dodał "calamares") -- ten katalog JEST kopiowany do
--- rootfs kontenera w całości przez hackeros-builder (krok "copy
--- includes.chroot_after_packages" w internal/rootfs/builder.go, ten sam
--- mechanizm dla KAŻDEGO build targetu -- cloud/iso/container), więc
--- usunięcie etc/calamares TUTAJ, PRZED wywołaniem hackeros-buildera, jest
--- równoznaczne z "skopiuj etc/ do /etc poza katalogiem calamares".
---
--- hooks/normal/user-setup.hook.chroot (POPRAWKA BŁĘDU): ten hook tworzy
--- konto "user" z hasłem i dopisuje mu bezhasłowe sudo do
--- /etc/sudoers.d/live-user -- sensowne dla live-ISO/atomic z pełnym
--- środowiskiem graficznym, ale kontener NIE ma nawet pakietu "sudo" na
--- swojej (minimalnej) liście pakietów, więc katalog /etc/sudoers.d/ w
--- ogóle nie istnieje w chroocie i hook wywala się na
--- "echo ... > /etc/sudoers.d/live-user: No such file or directory",
--- przerywając cały build (hooki mają "set -e"). Usuwamy go tu z tego
--- samego powodu co live.list.chroot/calamares wyżej -- hackeros-builder
--- wykonuje WSZYSTKIE hooki z config/hooks/ bezwarunkowo, więc musi
--- zniknąć PRZED wywołaniem hackeros-buildera.
-local function remove_desktop_packages_and_calamares_for_container()
-    local liveListPath = PACKAGE_LISTS_DIR .. "/live.list.chroot"
-    if exists(liveListPath) then
-        sh("rm -f " .. quote(liveListPath))
-        io.write("Usunięto (tylko dla --container): " .. liveListPath .. "\n")
-    end
-
-    local calamaresConfigDir = "config/includes.chroot_after_packages/etc/calamares"
-    if exists(calamaresConfigDir) then
-        sh("rm -rf " .. quote(calamaresConfigDir))
-        io.write("Usunięto katalog: " .. calamaresConfigDir .. "\n")
-    end
-
-    local userSetupHook = "config/hooks/normal/user-setup.hook.chroot"
-    if exists(userSetupHook) then
-        sh("rm -f " .. quote(userSetupHook))
-        io.write("Usunięto (tylko dla --container, brak pakietu sudo): " .. userSetupHook .. "\n")
-    end
-
-    -- hooks/live/plymouth-spinner-theme.hook.chroot (POPRAWKA BŁĘDU): ten
-    -- hook konfiguruje motyw ekranu rozruchowego (splash) Plymouth --
-    -- wymaga pakietów "plymouth"/"plymouth-themes" z
-    -- config/package-lists/live.list.chroot. Ten plik jest już usuwany
-    -- wyżej dla --container (kontener nie ma bootloadera/initramfs w
-    -- rozumieniu ekranu startowego), więc "plymouth" nigdy nie jest
-    -- zainstalowany i hook wywala się na braku polecenia
-    -- "plymouth-set-default-theme", przerywając cały build. Usuwamy go z
-    -- tego samego powodu co user-setup.hook.chroot wyżej.
-    local plymouthHook = "config/hooks/live/plymouth-spinner-theme.hook.chroot"
-    if exists(plymouthHook) then
-        sh("rm -f " .. quote(plymouthHook))
-        io.write("Usunięto (tylko dla --container, brak pakietu plymouth): " .. plymouthHook .. "\n")
-    end
-end
-
--- Konwertuje CONTAINER_PACKAGE_LIST_SRC (płaski plik) na
--- CONTAINER_PACKAGE_LIST_DST (*.list.chroot) -- hackeros-builder scala
--- WSZYSTKIE pliki *.list.chroot w config/package-lists/ (patrz
--- internal/liveparse/project.go w repo hackeros-builder), więc wystarczy
--- skopiować zawartość pod nazwą kończącą się na ".list.chroot"; nie trzeba
--- nic parsować ani scalać ręcznie w Lua.
-local function step_container_package_list()
-    heading("Konwersja " .. CONTAINER_PACKAGE_LIST_SRC .. " -> " .. CONTAINER_PACKAGE_LIST_DST)
-
-    if not exists(CONTAINER_PACKAGE_LIST_SRC) then
-        io.stderr:write(
-            "Błąd: nie znaleziono " .. CONTAINER_PACKAGE_LIST_SRC .. " -- edycja --container " ..
-            "wymaga tego pliku (lista pakietów apt do zainstalowania w kontenerze, " ..
-            "jedna nazwa na linię, linie zaczynające się od '#' są ignorowane).\n"
-        )
-        os.exit(1)
-    end
-
-    mkdirp(PACKAGE_LISTS_DIR)
-    sh("cp " .. quote(CONTAINER_PACKAGE_LIST_SRC) .. " " .. quote(CONTAINER_PACKAGE_LIST_DST))
-
-    -- POPRAWKA BŁĘDU: CONTAINER_PACKAGE_LIST_SRC nazywa się DOKŁADNIE tak
-    -- samo jak PACKAGE_LISTS_DIR bez prefiksu "config/" (obydwa to
-    -- "package-lists") -- to zwykły PLIK, ale PACKAGE_LISTS_DIR to
-    -- KATALOG live-build/hackeros-buildera. Skoro jego zawartość jest już
-    -- bezpiecznie skopiowana wyżej do CONTAINER_PACKAGE_LIST_DST, sam plik
-    -- źródłowy nie jest już nigdzie potrzebny -- usuwamy go TUTAJ, PRZED
-    -- wywołaniem copy_helper_dir("helpers/container", false) w
-    -- step_container_pre_build(). W przeciwnym razie "cp -r
-    -- helpers/container/. config/" próbowałoby nadpisać KATALOG
-    -- config/package-lists tym PLIKIEM i wywalało się z
-    -- "cp: cannot overwrite directory ... with non-directory".
-    sh("rm -f " .. quote(CONTAINER_PACKAGE_LIST_SRC))
-end
-
--- Pobiera do TARGET_BIN (config/includes.chroot_after_packages/usr/bin)
--- binarki DODATKOWE, instalowane WYŁĄCZNIE w kontenerze -- NIE trafiają do
--- żadnej innej edycji. Ten katalog jest kopiowany przez hackeros-builder
--- 1:1 do rootfs/usr/ (patrz komentarz przy remove_calamares_from_config
--- wyżej) -- stąd "kopiowanie do /usr/" opisane w wymaganiach dzieje się
--- automatycznie, bez dodatkowego kodu tutaj.
-local function step_container_extra_tools()
-    heading("Tryb --container: pobieranie dodatkowych narzędzi deweloperskich do /usr/bin")
-
-    mkdirp(TARGET_BIN)
-
-    -- Pola: asset = nazwa pliku w release na GitHubie,
-    --       dest  = nazwa pliku docelowego w /usr/bin (może się różnić).
-    -- Wersje pochodzą z manifestu (zawierają już prefiks "v", np. v0.1.0,
-    -- więc NIE dokładamy drugiego "v" do URL-a).
-    local extra_tools = {
-        -- HackerScript: tylko binarka hackerc.
-        { asset = "hackerc",          dest = "hackerc",          org_repo = "HackerOS-Linux-System/HackerScript",  ver = VER_HACKERSCRIPT },
-        -- H#: pobierane jako "hsharp", ale instalowane jako /usr/bin/h#.
-        { asset = "hsharp",           dest = "h#",               org_repo = "HackerOS-Linux-System/H-Sharp",       ver = VER_HSHARP },
-        -- bit: https://github.com/HackerOS-Linux-System/bit/releases/download/<ver>/bit
-        { asset = "bit",              dest = "bit",              org_repo = "HackerOS-Linux-System/bit",           ver = VER_BIT },
-        { asset = "hackeros-builder", dest = "hackeros-builder", org_repo = "HackerOS-Linux-System/HackerOS-Builder", ver = VER_BUILDER },
-        -- hammer jest też pobierany dla --atomic (step_atomic_pre_build), ale
-        -- to ODDZIELNE miejsce w drzewie -- kontener dostaje własną kopię.
-        { asset = "hammer",           dest = "hammer",           org_repo = "HackerOS-Linux-System/hammer",        ver = VER_HAMMER },
-    }
-
-    for _, tool in ipairs(extra_tools) do
-        local url  = "https://github.com/" .. tool.org_repo ..
-                     "/releases/download/" .. tool.ver .. "/" .. tool.asset
-        local dest = TARGET_BIN .. "/" .. tool.dest
-        download(url, dest)
-        chmodx(dest)
-    end
-end
-
--- --container: lista pakietów, usunięcie Calamares, dodatkowe binarki,
--- helpers/container -> config/. Wszystkie inne narzędzia (HackerOS-Apps,
--- /usr/bin, gry, Hacker-Lang, ...) są już pobrane przez
--- main() PRZED wywołaniem tej funkcji -- dokładnie te same kroki co dla
--- official, więc nie są tu powtarzane.
-local function step_container_pre_build()
-    heading("Tryb --container: dodatkowe operacje")
-
-    step_container_package_list()
-    remove_desktop_packages_and_calamares_for_container()
-    step_container_extra_tools()
-
-    -- helpers/container -> config/ (np. config.hk z [project] -> type =>
-    -- container; patrz plik dostarczony razem z tą zmianą). Analogicznie
-    -- do copy_helper_dir("helpers/atomic", false).
-    copy_helper_dir("helpers/container", false)
-end
-
-
--- =====================================================================
--- --hwde: EDYCJA Z ŚRODOWISKIEM HWDE (labwc) ZAMIAST KDE PLASMA
--- =====================================================================
--- Edycja HWDE wykonuje WSZYSTKIE kroki bazowe official (klon
--- HackerOS-Updates, HackerOS-Apps, narzędzia /usr/bin, gry, Hacker-Lang,
--- ... ) -- robi to main() przed wywołaniem funkcji niżej.
--- step_hwde_pre_build dokłada tylko to, co specyficzne dla HWDE:
---   1. helpers/HWDE -> config/ (lista pakietów z labwc + konfiguracja SDDM),
---   2. usunięcie z listy pakietów official składników KDE Plasma,
---   3. binarka /usr/bin/hwde (z wydania ALBO zbudowana ze źródeł),
---   4. pliki sesji/motywu/przykłady/dokumentacja HWDE.
-
--- Czy HWDE ma być budowane ze źródeł: flaga --from-source albo zmienna
--- środowiskowa HWDE_FROM_SOURCE=1/true/yes (wygodne w CI).
-local function hwde_from_source_enabled()
-    if OPTIONS.from_source then
-        return true
-    end
-    local env = (os.getenv("HWDE_FROM_SOURCE") or ""):lower()
-    return env == "1" or env == "true" or env == "yes"
-end
-
--- Klonuje repo HWDE do HWDE_TMP. ref (branch/tag) jest opcjonalny.
-local function hwde_clone_repo(ref)
-    rmrf(HWDE_TMP)
-    local cmd = "git clone --depth 1 "
-    if ref and ref ~= "" then
-        cmd = cmd .. "--branch " .. quote(ref) .. " "
-    end
-    sh(cmd .. quote(HWDE_REPO_URL) .. " " .. quote(HWDE_TMP))
-end
-
--- Instaluje jeden plik z klonu HWDE do drzewa config/. required == true
--- -> brak pliku przerywa build (bez sesji HWDE ISO byłoby bezużyteczne).
-local function hwde_install_file(src_rel, dst, mode, required)
-    local src = HWDE_TMP .. "/" .. src_rel
-    if not exists(src) then
-        if required then
-            io.stderr:write("Błąd: w repo HWDE brakuje wymaganego pliku: " .. src_rel .. "\n")
-            os.exit(1)
-        end
-        io.write("Ostrzeżenie: w repo HWDE brak pliku " .. src_rel .. " - pomijam\n")
-        return
-    end
-    sh("install -D -m " .. mode .. " " .. quote(src) .. " " .. quote(dst))
-end
-
--- Odpowiednik data/scripts/install.hl z repo HWDE, ale zamiast / celem jest
--- drzewo config/includes.chroot_after_packages (trafia do rootfs ISO).
--- Binarkę hwde instaluje osobna funkcja (zależnie od trybu).
-local function step_hwde_install_support_files()
-    heading("HWDE: pliki sesji, motyw, przykłady i dokumentacja")
-
-    hwde_install_file("session/hwde-session",          TARGET_BIN .. "/hwde-session",                         "755", true)
-    hwde_install_file("session/hwde.desktop",          TARGET_SHARE .. "/wayland-sessions/hwde.desktop",      "644", true)
-    hwde_install_file("session/hwde-settings.desktop", APPLICATIONS_DIR .. "/hwde-settings.desktop",          "644", false)
-    hwde_install_file("data/themes/HWDE/openbox-3/themerc",
-                      TARGET_SHARE .. "/themes/HWDE/openbox-3/themerc",                                       "644", false)
-
-    for _, name in ipairs({ "hwde.conf", "custom.css", "rc-extra.xml" }) do
-        hwde_install_file("examples/" .. name, TARGET_SHARE .. "/hwde/examples/" .. name, "644", false)
-    end
-
-    hwde_install_file("data/scripts/remove.hl", TARGET_SHARE .. "/hwde/scripts/remove.hl", "755", false)
-    hwde_install_file("LICENSE",                TARGET_SHARE .. "/licenses/hwde/LICENSE",   "644", false)
-
-    for _, doc in ipairs({ "README.md", "docs/CONFIG.md", "docs/CUSTOMIZATION.md",
-                           "docs/ARCHITECTURE.md", "docs/WALLPAPERS.md" }) do
-        local base = doc:match("([^/]+)$")
-        hwde_install_file(doc, TARGET_SHARE .. "/doc/hwde/" .. base, "644", false)
-    end
-end
-
--- Tryb domyślny: gotowa binarka z wydania GitHub.
---   https://github.com/HackerOS-Linux-System/HWDE/releases/download/<wersja z manifest.hk>/hwde
-local function step_hwde_download_release_binary()
-    heading("HWDE: pobieranie binarki z wydania " .. VER_HWDE)
-
-    mkdirp(TARGET_BIN)
-    local dest = TARGET_BIN .. "/hwde"
-    download(HWDE_RELEASES_URL .. "/" .. VER_HWDE .. "/hwde", dest)
-    chmodx(dest)
-end
-
--- Tryb --from-source: klon repo HWDE, pobranie bit i hackerc (wersje z
--- manifest.hk), a następnie samo "bit build --release" w sklonowanym repo.
--- Wymaga zainstalowanego Rusta (>= 1.86 wg README HWDE) i bibliotek
--- systemowych potrzebnych bibliotece gui -- przygotowuje je workflow CI.
-local function step_hwde_build_from_source()
-    heading("HWDE: budowanie ze źródeł (bit " .. VER_BIT .. ", hackerc " .. VER_HACKERSCRIPT .. ")")
-
-    -- 1. narzędzia: bit i hackerc (HackerScript) z wydań, wg manifest.hk
-    rmrf(HWDE_TOOLS_TMP)
-    mkdirp(HWDE_TOOLS_BIN)
-
-    download("https://github.com/HackerOS-Linux-System/bit/releases/download/" ..
-             VER_BIT .. "/bit", HWDE_TOOLS_BIN .. "/bit")
-    chmodx(HWDE_TOOLS_BIN .. "/bit")
-
-    download("https://github.com/HackerOS-Linux-System/HackerScript/releases/download/" ..
-             VER_HACKERSCRIPT .. "/hackerc", HWDE_TOOLS_BIN .. "/hackerc")
-    chmodx(HWDE_TOOLS_BIN .. "/hackerc")
-
-    if os.execute("command -v cargo >/dev/null 2>&1") ~= true then
-        io.write("Ostrzeżenie: nie znaleziono cargo w PATH - bit build --release wymaga Rusta (>= 1.86).\n")
-    end
-
-    -- 2. klon repo HWDE (HWDE_REF pozwala przypiąć branch/tag)
-    hwde_clone_repo(os.getenv("HWDE_REF"))
-
-    -- 3. właśnie to: uruchamiamy po prostu bit (hackerc jest w PATH, bo bit
-    -- wywołuje go przy kompilacji)
-    sh("cd " .. quote(HWDE_TMP) .. " && env PATH=" .. quote(HWDE_TOOLS_BIN) ..
-       ':"$PATH" bit build --release')
-
-    -- 4. wynik: ./hwde (README HWDE); na wszelki wypadek szukamy też głębiej
-    local built = HWDE_TMP .. "/hwde"
-    if not exists(built) then
-        built = capture(
-            "find " .. quote(HWDE_TMP) .. " -type f -name hwde -perm -u+x " ..
-            "-not -path '*/.git/*' -not -path '*/data/*' -not -path '*/session/*' 2>/dev/null | head -n 1"
-        )
-    end
-    if built == "" or not exists(built) then
-        io.stderr:write("Błąd: bit build --release nie wytworzył binarki hwde w " .. HWDE_TMP .. "\n")
-        os.exit(1)
-    end
-
-    mkdirp(TARGET_BIN)
-    sh("install -m 755 " .. quote(built) .. " " .. quote(TARGET_BIN .. "/hwde"))
-end
-
--- Usuwa z config/package-lists/live.list.chroot (lista pakietów official)
--- składniki KDE Plasma, żeby HWDE był jedynym środowiskiem graficznym.
--- ZOSTAJĄ: sddm (menedżer logowania - sesja HWDE jest zwykłą sesją
--- Wayland), aplikacje KDE (dolphin, kate, konsole, ...) i
--- plasma-integration (motyw platformy Qt dla aplikacji). Zmień tabele
--- niżej, jeśli ma być inaczej.
-local HWDE_KDE_REMOVE_PATTERNS = {
-    "^plasma%-",          -- plasma-desktop, plasma-workspace, plasma-nm, plasma-pa, plasma-discover, ...
-    "^plasma$",
-    "^kde%-plasma",       -- kde-plasma-desktop
-    "^kde%-standard$",
-    "^kde%-full$",
-    "^kwin",              -- kwin-wayland, kwin-x11, kwin-common, ...
-    "^kscreen$",
-    "^powerdevil$",
-    "^kdeplasma%-addons$",
-    "^kinfocenter$",
-    "^systemsettings$",
-    "^bluedevil$",
-    "^kde%-config%-sddm$",
-    "^xdg%-desktop%-portal%-kde$",
-    "^khotkeys$",
-    "^ksystemstats$",
-    "^kactivitymanagerd$",
-    "^kmenuedit$",
-    "^milou$",
-    "^drkonqi$",
-}
-local HWDE_KDE_KEEP = {
-    ["plasma-integration"] = true,
+  }
+  if (OPTIONS["from_source"] && selected != "hwde") {
+    Hk.die("Błąd: --from-source ma sens wyłącznie razem z --hwde\n")
+  }
+  return selected
 }
 
-local function hwde_is_kde_shell_package(name)
-    if HWDE_KDE_KEEP[name] then
-        return false
-    end
-    for _, pat in ipairs(HWDE_KDE_REMOVE_PATTERNS) do
-        if name:match(pat) then
-            return true
-        end
-    end
-    return false
-end
-
-local function step_hwde_remove_kde_packages()
-    heading("HWDE: usuwanie składników KDE Plasma z listy pakietów official")
-
-    local list_path = PACKAGE_LISTS_DIR_ROOT .. "/live.list.chroot"
-    local f = io.open(list_path, "r")
-    if not f then
-        io.write("Ostrzeżenie: nie znaleziono " .. list_path ..
-                 " - nie ma z czego usuwać pakietów KDE (pomijam)\n")
-        return
-    end
-
-    local kept, removed = {}, {}
-    for line in f:lines() do
-        -- nazwa pakietu = pierwszy token linii bez komentarza
-        local name = line:gsub("#.*$", ""):match("^%s*(%S+)")
-        if name and hwde_is_kde_shell_package(name) then
-            removed[#removed + 1] = name
-        else
-            kept[#kept + 1] = line
-        end
-    end
-    f:close()
-
-    local out = assert(io.open(list_path, "w"))
-    out:write(table.concat(kept, "\n"), "\n")
-    out:close()
-
-    io.write("Usunięto z " .. list_path .. " (" .. #removed .. "): " ..
-             (#removed > 0 and table.concat(removed, ", ") or "(nic)") .. "\n")
-end
-
--- Jeśli official ma w configu SDDM autologin/sesję na Plasmę, podmieniamy
--- ją na sesję HWDE (hwde.desktop). Dotyczy tylko linii Session=...plasma...
-local function step_hwde_patch_sddm_session()
-    heading("HWDE: podmiana sesji Plasma -> HWDE w konfiguracji SDDM")
-
-    local etc = "config/includes.chroot_after_packages/etc"
-    local targets = {}
-    if exists(etc .. "/sddm.conf") then
-        targets[#targets + 1] = etc .. "/sddm.conf"
-    end
-    if isdir(etc .. "/sddm.conf.d") then
-        local h = io.popen("find " .. quote(etc .. "/sddm.conf.d") .. " -type f -name '*.conf' 2>/dev/null")
-        if h then
-            for path in h:lines() do
-                targets[#targets + 1] = path
-            end
-            h:close()
-        end
-    end
-
-    if #targets == 0 then
-        io.write("Brak plików konfiguracyjnych SDDM w " .. etc .. " - nic do podmiany\n")
-        return
-    end
-
-    for _, path in ipairs(targets) do
-        -- zwykłe -E (bez wieloznaczności \s) - plik jest tekstem INI
-        sh("sed -i -E 's/^([[:space:]]*Session[[:space:]]*=).*plasma.*$/\\1hwde.desktop/I' " .. quote(path), true)
-    end
-end
-
-local function step_hwde_pre_build()
-    heading("Tryb --hwde: dodatkowe operacje")
-
-    local from_source = hwde_from_source_enabled()
-    io.write("HWDE " .. VER_HWDE .. " - tryb: " ..
-             (from_source and "BUDOWANIE ZE ŹRÓDEŁ (bit build --release)"
-                           or "binarka z wydania GitHub") .. "\n")
-
-    -- 1. helpers/HWDE -> config/ (bez sudo: dalsze kroki zapisują do tych
-    -- samych katalogów jako zwykły użytkownik)
-    copy_helper_dir(HWDE_HELPERS_SRC, false)
-
-    -- hooki z helpers/HWDE/hooks muszą być wykonywalne (cp -r nie zawsze
-    -- zachowuje bit x, np. po rozpakowaniu z .zip). Hook 9990-hwde-no-lxqt
-    -- usuwa sesję LXQt (wciągniętą przez lxqt-policykit) i ustawia labwc
-    -- jako jej WM - bez tego może wyskoczyć "Welcome to LXQt".
-    sh("find config/hooks -type f -name '*.hook.*' -exec chmod +x {} +", true)
-
-    -- 2. KDE Plasma precz, SDDM na sesję HWDE
-    step_hwde_remove_kde_packages()
-    step_hwde_patch_sddm_session()
-
-    -- 3. binarka hwde + repo ze wspierającymi plikami
-    if from_source then
-        step_hwde_build_from_source()   -- klonuje repo do HWDE_TMP (HWDE_REF)
-    else
-        step_hwde_download_release_binary()
-        -- pliki sesji muszą pochodzić z TEGO SAMEGO wydania co binarka
-        hwde_clone_repo(VER_HWDE)
-    end
-
-    -- 4. pliki sesji, motyw, przykłady, dokumentacja
-    step_hwde_install_support_files()
-
-    rmrf(HWDE_TMP)
-    rmrf(HWDE_TOOLS_TMP)
-end
-
--- Tabela dowiązująca klucz pre_build z EDITIONS do konkretnej funkcji.
-local EDITION_PRE_BUILD = {
-    hydra     = step_hydra_pre_build,
-    lts       = step_lts_pre_build,
-    gnome     = step_gnome_pre_build,
-    xfce      = step_xfce_pre_build,
-    nvidia    = step_nvidia_pre_build,
-    atomic    = step_atomic_pre_build,
-    container = step_container_pre_build,
-    hwde      = step_hwde_pre_build,
+// pobiera z wydania GitHub i nadaje +x
+var fetch = Fn.new {|repo, ver, asset, dest|
+  download.call(GH + repo + "/releases/download/" + ver + "/" + asset, dest)
+  chmodx.call(dest)
 }
 
--- =====================================================================
--- KROK 16.5: PODMIANA TŁA BOOTLOADERA (splash.svg) NA GRAFIKĘ HackerOS
--- =====================================================================
+// =====================================================================
+// KROK 1: KLONOWANIE HackerOS-Updates I KOPIOWANIE ZAWARTOŚCI
+// =====================================================================
+var cloneUpdatesRepo = Fn.new {
+  heading.call("Klonowanie HackerOS-Updates")
+  clone.call(GH + "HackerOS-Updates.git", REPO_TMP)
+  mkdirp.call(TARGET_SHARE)
+  mkdirp.call(TARGET_APPS)
+  mkdirp.call(TARGET_BIN)
 
--- Podmienia domyślny plik splash.svg zaszyty w plikach systemowych
--- pakietu live-build (/usr/share/live/build/bootloaders/splash.svg) na
--- własną grafikę HackerOS (packages/splash.svg).
---
--- Skąd bierze się domyślne tło: pakiet live-build trzyma jeden wspólny
--- plik źródłowy splash.svg, z którego w trakcie etapu "lb binary" są
--- generowane tła w odpowiednich formatach/rozdzielczościach osobno dla
--- każdego bootloadera (isolinux/syslinux oraz grub-pc/grub-efi). Dzięki
--- temu wystarczy podmienić ten JEDEN plik źródłowy .svg - nie trzeba nic
--- ręcznie przeliczać ani przerabiać na PNG/LSS w konkretnych rozdzielczościach.
---
--- Co ZOSTAJE bez zmian: wpisy tekstowe menu ("Live (amd64)" / "Live
--- (amd64 failsafe)" / "Utilities"), obsługa klawiszy ENTER/TAB itd. - to
--- wszystko żyje w osobnych plikach szablonów (menu.cfg / stdmenu.cfg /
--- live.cfg.in) i nie jest tu ruszane. Zmienia się WYŁĄCZNIE grafika tła.
---
--- Musi się wykonać PO instalacji live-build (patrz krok "Instalacja
--- live-build" w workflow CI), ale PRZED uruchomieniem właściwego builda
--- (step_run_build), bo to on odpala "lb build", które faktycznie
--- konwertuje splash.svg na tła dla poszczególnych bootloaderów.
-local function step_apply_boot_splash()
-    heading("Podmiana tła bootloadera (splash.svg) na grafikę HackerOS")
+  heading.call("Kopiowanie tapet (wallpaper-updates/wallpapers) i katalogu HackerOS")
+  var wallpapers = REPO_TMP + "/wallpaper-updates/wallpapers"
+  if (Hk.isdir(wallpapers)) {
+    // Kopiujemy cały katalog "wallpapers" (a nie tylko jego zawartość),
+    // żeby w TARGET_SHARE powstał podkatalog usr/share/wallpapers.
+    sh.call("cp -r " + Hk.quote(wallpapers) + " " + Hk.quote(TARGET_SHARE))
+  } else {
+    say.call("Ostrzeżenie: Nie znaleziono katalogu " + wallpapers)
+  }
+  if (Hk.isdir(REPO_TMP + "/HackerOS")) {
+    sh.call("cp -r " + Hk.quote(REPO_TMP + "/HackerOS") + " " + Hk.quote(TARGET_SHARE))
+  }
+}
 
-    if not exists(OUR_SPLASH) then
-        io.stderr:write(
-            "Błąd: nie znaleziono " .. OUR_SPLASH .. " w repozytorium - " ..
-            "pomijam podmianę tła bootloadera.\n"
-        )
-        os.exit(1)
-    end
+// =====================================================================
+// KROK 2: POBIERANIE APLIKACJI DO HackerOS-Apps
+// =====================================================================
+var downloadApps = Fn.new {
+  heading.call("Pobieranie aplikacji do HackerOS-Apps")
+  var apps = [
+    ["HackerOS-Store", "HackerOS-Store", V["HackerOS Store"]],
+    ["Hacker_Launcher", "Hacker_Launcher", V["Hacker Launcher"]],
+    ["proton-manager", "Proton-Manager", V["Proton Manager"]],
+    ["Hacker-Term", "Hacker-Term", V["Hacker Term"]],
+    ["HackerOS-Welcome", "HackerOS-Welcome", V["HackerOS Welcome"]]
+  ]
+  for (a in apps) fetch.call(a[1], a[2], a[0], TARGET_APPS + "/" + a[0])
+}
 
-    if not isdir(LB_BOOTLOADERS_DIR) then
-        io.write(
-            "Ostrzeżenie: katalog " .. LB_BOOTLOADERS_DIR .. " nie istnieje " ..
-            "(live-build nie jest jeszcze zainstalowany na tym etapie?) - " ..
-            "pomijam podmianę tła bootloadera.\n"
-        )
-        return
-    end
 
-    -- Główny plik używany przez live-build do generowania teł dla
-    -- isolinux/syslinux oraz grub-pc/grub-efi.
-    if exists(SYSTEM_SPLASH) then
-        sh("sudo cp -f " .. quote(OUR_SPLASH) .. " " .. quote(SYSTEM_SPLASH))
-        io.write("Podmieniono " .. SYSTEM_SPLASH .. " na " .. OUR_SPLASH .. "\n")
-    else
-        io.write(
-            "Ostrzeżenie: nie znaleziono " .. SYSTEM_SPLASH ..
-            " w tej wersji live-build - sprawdzam dodatkowe lokalizacje.\n"
-        )
-    end
+// =====================================================================
+// KROK 3: POBIERANIE NARZĘDZI SYSTEMOWYCH DO /usr/bin
+// =====================================================================
 
-    -- Zabezpieczenie na wypadek innej wersji live-build, która trzyma
-    -- dodatkowe/osobne pliki tła per-bootloader (np. w podkatalogach
-    -- grub-pc/, grub-efi/, isolinux/, syslinux/, syslinux_common/).
-    --
-    -- Pliki *.svg podmieniamy 1:1 (to zwykła grafika wektorowa - taka
-    -- sama jak nasza). Pliki *.png NIE są nadpisywane surową zawartością
-    -- SVG (to zepsułoby plik) - próbujemy je realnie przekonwertować
-    -- narzędziem rsvg-convert/convert, jeśli jest dostępne; jeśli nie,
-    -- tylko ostrzegamy i zostawiamy oryginał bez zmian.
-    local find_svg_cmd =
-        "find " .. quote(LB_BOOTLOADERS_DIR) ..
-        " -mindepth 2 -type f -name 'splash.svg' 2>/dev/null"
+// W trybie --gaming pomijamy pobieranie hackeros-steam (zastępowanego
+// przez narzędzia gaming-cli).
+var downloadBinTools = Fn.new {|edition|
+  heading.call("Pobieranie narzędzi systemowych do /usr/bin")
+  var tools = [
+    ["hacker", "Hacker-CLI-Tool", V["hacker"]],
+    ["hnm", "HackerOS-Nix-Manager", V["hnm"]],
+    ["hl", "Hacker-Lang", V["Hacker Lang"]],
+    ["hpm", "HackerOS-Package-Manager", V["hpm"]],
+    ["chker", "chker", V["chker"]],
+    ["getit", "getit", V["getit"]],
+    ["hackeros-steam", "HackerOS-Steam", V["HackerOS Steam"]],
+    ["hsh", "hsh", V["hsh"]],
+    ["ngt", "ngt", V["ngt"]],
+    ["hedit", "hedit", V["hedit"]]
+  ]
+  for (t in tools) {
+    if (edition == "gaming" && t[0] == "hackeros-steam") {
+      say.call("Tryb --gaming: pomijam pobieranie " + t[0])
+    } else {
+      fetch.call(t[1], t[2], t[0], TARGET_BIN + "/" + t[0])
+    }
+  }
+}
 
-    local svg_handle = io.popen(find_svg_cmd)
-    if svg_handle then
-        for path in svg_handle:lines() do
-            io.write("Znaleziono dodatkowy plik tła bootloadera (svg): " .. path .. " - podmieniam\n")
-            sh("sudo cp -f " .. quote(OUR_SPLASH) .. " " .. quote(path))
-        end
-        svg_handle:close()
-    end
+// =====================================================================
+// KROK 4: ROZPAKOWYWANIE ARCHIWÓW
+// =====================================================================
+var extractArchives = Fn.new {
+  heading.call("Rozpakowywanie archiwów")
+  // Archiwum leży bezpośrednio w etc/skel/oh-my-zsh.tar.gz (NIE w
+  // podkatalogu .config/) i już zawiera w sobie katalog ".oh-my-zsh/"
+  // jako wpis najwyższego poziomu - wystarczy więc rozpakować je od
+  // razu do ETC_SKEL, żeby powstało config/.../etc/skel/.oh-my-zsh/.
+  for (pair in [[ETC_SKEL + "/oh-my-zsh.tar.gz", ETC_SKEL], [TARGET_SHARE + "/icons.tar.gz", TARGET_SHARE]]) {
+    if (Hk.exists(pair[0])) {
+      sh.call("tar -xzf " + Hk.quote(pair[0]) + " -C " + Hk.quote(pair[1]))
+      sh.call("rm " + Hk.quote(pair[0]))
+    } else {
+      say.call("Ostrzeżenie: Nie znaleziono archiwum " + pair[0])
+    }
+  }
+}
 
-    local find_png_cmd =
-        "find " .. quote(LB_BOOTLOADERS_DIR) ..
-        " -mindepth 2 -type f -name 'splash.png' 2>/dev/null"
+var copyDesktopFiles = Fn.new {
+  heading.call("Kopiowanie plików .desktop do usr/share/applications")
+  var src = REPO_TMP + "/desktop-files"
+  if (Hk.isdir(src)) {
+    mkdirp.call(APPLICATIONS_DIR)
+    Hk.sh("cp " + src + "/*.desktop " + Hk.quote(APPLICATIONS_DIR) + " 2>/dev/null || true", true)
+  } else {
+    say.call("Ostrzeżenie: Nie znaleziono katalogu " + src)
+  }
+  heading.call("Usuwanie niechcianych plików .desktop z usr/share/applications")
+  for (name in ["hdev.desktop", "HackerOS-Studio.desktop", "HackerOS-System-Monitor.desktop"]) {
+    var path = APPLICATIONS_DIR + "/" + name
+    if (Hk.exists(path)) {
+      sh.call("rm -f " + Hk.quote(path))
+    } else {
+      say.call("Ostrzeżenie: Nie znaleziono pliku do usunięcia: " + path)
+    }
+  }
+}
 
-    local png_handle = io.popen(find_png_cmd)
-    if png_handle then
-        for path in png_handle:lines() do
-            io.write("Znaleziono dodatkowy plik tła bootloadera (png): " .. path .. "\n")
-            if os.execute("command -v rsvg-convert >/dev/null 2>&1") == true then
-                sh("rsvg-convert " .. quote(OUR_SPLASH) .. " -o /tmp/hackeros-splash.png", true)
-                sh("sudo cp -f /tmp/hackeros-splash.png " .. quote(path), true)
-            elseif os.execute("command -v convert >/dev/null 2>&1") == true then
-                sh("convert " .. quote(OUR_SPLASH) .. " /tmp/hackeros-splash.png", true)
-                sh("sudo cp -f /tmp/hackeros-splash.png " .. quote(path), true)
-            else
-                io.write(
-                    "Ostrzeżenie: brak rsvg-convert/convert - nie mogę " ..
-                    "przekonwertować " .. OUR_SPLASH .. " do PNG, pomijam " .. path .. "\n"
-                )
-            end
-        end
-        png_handle:close()
-    end
+// =====================================================================
+// KROK 5: KOPIOWANIE PLIKÓW .desktop
+// =====================================================================
 
-    io.write("Podmiana tła bootloadera zakończona.\n")
-end
+// Pliki .desktop, które trafiają razem z resztą do APPLICATIONS_DIR, ale
+// mają zostać z niego usunięte (np. bo odpowiadające im aplikacje nie są
+// (jeszcze) częścią tego builda).
 
--- =====================================================================
--- KROK 17: URUCHOMIENIE SKRYPTU BUDUJĄCEGO SYSTEM
--- =====================================================================
+// =====================================================================
+// KROK 6: SPRZĄTANIE KATALOGU TYMCZASOWEGO HackerOS-Updates
+// =====================================================================
+var cleanupUpdatesRepo = Fn.new {
+  heading.call("Czyszczenie katalogu tymczasowego HackerOS-Updates")
+  rmrf.call(REPO_TMP)
+}
 
--- Wybiera skrypt budujący zależnie od edycji: dla edycji w pełni
--- obsługiwanych (np. gaming, blue, hydra, lts, xfce) używa
--- build_script z EDITIONS; dla edycji placeholder (jeszcze nieobsłużonych)
--- i dla builda domyślnego używa build/build-hackeros.
-local function step_run_build(edition)
-    local info = edition and EDITIONS[edition]
-    local build_script = "build/build-hackeros"
+// =====================================================================
+// KROK 7: POBIERANIE NAJNOWSZEJ WERSJI VIVALDI
+// =====================================================================
+var downloadVivaldi = Fn.new {|edition|
+  if (edition == "cybersecurity" || edition == "cybersecurity-default") {
+    heading.call("Tryb --" + edition + ": pomijam pobieranie przeglądarki Vivaldi")
+    return
+  }
+  heading.call("Sprawdzanie najnowszej wersji Vivaldi w internecie")
+  var base = "https://vivaldi.com/download/vivaldi-stable_amd64.deb"
+  var url = capture.call("curl -sIL -o /dev/null -w \"\%{url_effective}\" " + Hk.quote(base))
+  var name = Hk.basename(url)
+  if (name == "") Hk.die("Błąd: nie udało się ustalić nazwy pliku Vivaldi z adresu: " + url + "\n")
+  var target = PACKAGES_CHROOT + "/" + name
 
-    if info and info.build_script then
-        build_script = info.build_script
-    elseif info and info.placeholder then
-        io.write("Uwaga: flaga --" .. edition ..
-                  " jest obecnie placeholderem - dedykowana logika zostanie dodana w przyszłości. " ..
-                  "Uruchamiam standardowy build-hackeros.\n")
-    end
+  say.call("Najnowszy adres URL: " + url)
+  say.call("Docelowy plik: " + target)
 
-    heading("Wszystkie operacje plikowe zakończone. Uruchamianie " .. build_script)
+  if (Hk.exists(target)) {
+    say.call("Plik " + name + " już istnieje w " + PACKAGES_CHROOT + ". Jest aktualny.")
+    return
+  }
+  if (Hk.isdir(PACKAGES_CHROOT)) {
+    Hk.sh("find " + Hk.quote(PACKAGES_CHROOT) + " -type f -name 'vivaldi-stable*.deb' ! -name " +
+          Hk.quote(name) + " -delete", true)
+  }
+  mkdirp.call(PACKAGES_CHROOT)
+  say.call("Pobieranie najnowszej wersji Vivaldi...")
+  download.call(url, target)
+  say.call("Gotowe! Plik .deb został zapisany w: " + target)
+}
 
-    -- Od teraz build/build-hackeros* to skrypty Lua, nie bash - uruchamiamy je
-    -- jawnie przez interpreter lua5.5 (shebang w pliku i tak na to wskazuje,
-    -- ale jawne wywołanie jest pewniejsze niezależnie od uprawnień/PATH).
-    if exists(build_script) then
-        chmodx(build_script)
-        sh("lua5.5 " .. quote(build_script))
-    else
-        io.stderr:write("Błąd: Skrypt " .. build_script .. " nie istnieje!\n")
-        os.exit(1)
-    end
-end
+var downloadHackerTools = Fn.new {
+  heading.call("Pobieranie narzędzi Hacker-CLI-Tool do .hackeros/hacker")
+  mkdirp.call(HACKER_SKEL_DIR)
+  var names = ["apt-frontend", "hacker-docs", "hacker-help", "hacker-repair", "hacker-select",
+               "HackerOS-Updater", "update-system"]
+  for (n in names) fetch.call("Hacker-CLI-Tool", V["hacker"], n, HACKER_SKEL_DIR + "/" + n)
+}
 
--- =====================================================================
--- GŁÓWNA FUNKCJA
--- =====================================================================
 
-local function main()
-    local edition = parse_flag(arg or {})
+// =====================================================================
+// KROK 8: NARZĘDZIA Hacker-CLI-Tool DO ~/.hackeros/hacker
+// =====================================================================
 
-    io.write("=== Rozpoczynanie przygotowania struktury systemu HackerOS" ..
-             (edition and (" (edycja: --" .. edition .. ")") or "") .. " ===\n")
+// =====================================================================
+// KROK 9: BINARKI STEAM (gui, tui)
+// =====================================================================
 
-    step_clone_updates_repo()
-    step_download_apps()
-    step_download_bin_tools(edition)
-    step_extract_archives()
-    step_copy_desktop_files()
-    step_cleanup_updates_repo()
+// W trybie --gaming pomijamy Steam całkowicie (zastępowanego przez
+// narzędzia gaming-cli).
+var downloadSteamBin = Fn.new {|edition|
+  if (edition == "gaming") {
+    heading.call("Tryb --gaming: pomijam pobieranie binarek Steam (gui, tui)")
+    return
+  }
+  heading.call("Pobieranie binarek Steam (gui, tui)")
+  mkdirp.call(STEAM_BIN_DIR)
+  for (n in ["gui", "tui"]) fetch.call("HackerOS-Steam", V["HackerOS Steam"], n, STEAM_BIN_DIR + "/" + n)
+}
 
-    step_download_vivaldi(edition)
+// =====================================================================
+// KROK 10: BINARKI HackerOS-Games
+// =====================================================================
+var downloadGames = Fn.new {
+  heading.call("Pobieranie binarek HackerOS-Games")
+  mkdirp.call(GAMES_DIR)
+  var files = ["bark-squadron", "bit-jump.love", "cosmonaut.love", "HackerOS-Games", "starblaster", "the-racer"]
+  for (n in files) fetch.call("HackerOS-Games", V["HackerOS Games"], n, GAMES_DIR + "/" + n)
+}
 
-    step_download_hackeros_hacker_tools()
-    step_download_steam_bin(edition)
-    step_download_games()
-    step_hacker_lang()
-    step_hnm_skel()
-    step_ensure_hackeros_skel()
-    step_chmod_static_files()
+// =====================================================================
+// KROK 11: KLON Hacker-Lang -> main-libs
+// =====================================================================
+var hackerLang = Fn.new {
+  heading.call("Klonowanie Hacker-Lang i instalacja main-libs")
+  clone.call(GH + "Hacker-Lang.git", LANG_TMP)
+  var target = USR_LIB + "/HackerOS/Hacker-Lang"
+  mkdirp.call(target)
+  if (Hk.isdir(LANG_TMP + "/main-libs")) {
+    sh.call("cp -r " + Hk.quote(LANG_TMP + "/main-libs") + "/. " + Hk.quote(target))
+  } else {
+    say.call("Ostrzeżenie: Nie znaleziono katalogu main-libs w Hacker-Lang")
+  }
+  rmrf.call(LANG_TMP)
+}
 
-    if edition == "gaming" then
-        step_copy_gaming_helpers()
-        step_download_gaming_cli_tools()
-        step_download_hacker_mode()
-    end
+// =====================================================================
+// KROK 12: .hackeros/hnm -> version.hacker
+// =====================================================================
+var hnmSkel = Fn.new {
+  heading.call("Tworzenie .hackeros/hnm i pobieranie version.hacker")
+  mkdirp.call(HNM_SKEL_DIR)
+  // Uwaga: adres podany jako link do widoku pliku na GitHubie ("blob") nie zwraca
+  // surowej zawartości pliku, dlatego pobieramy z raw.githubusercontent.com.
+  download.call("https://raw.githubusercontent.com/HackerOS-Linux-System/HackerOS-Nix-Manager/main/version.hacker",
+                HNM_SKEL_DIR + "/version.hacker")
+}
 
-    local pre_build_fn = edition and EDITION_PRE_BUILD[edition]
-    if pre_build_fn then
-        pre_build_fn()
-    end
+// =====================================================================
+// KROK 13: (usunięty) - build.wren nigdzie nie tworzy venv Pythona
+// =====================================================================
+// Wcześniej ten krok tworzył ~/.hackeros/venv (python3.13 -m venv + pip).
+// Python został porzucony w projektach HackerOS, więc build nie tworzy
+// żadnego venv-a ani nie uruchamia pip/python3.13. Zostaje tylko katalog
+// szkieletu .hackeros (używany przez kroki hacker-lang / hnm).
 
-    -- --container nigdy nie ma zainstalowanego live-build/GRUB/isolinux
-    -- (to zwykły rootfs roboczy, bez bootloadera w ogóle) -- ten krok już
-    -- i tak bezpiecznie pomija się sam (patrz brak LB_BOOTLOADERS_DIR
-    -- wyżej), ale skoro wiemy to z góry dla tej konkretnej edycji, nie ma
-    -- sensu go w ogóle uruchamiać/wypisywać dla niej.
-    if edition ~= "container" then
-        step_apply_boot_splash()
-    end
-    step_run_build(edition)
-end
+// =====================================================================
+// KROK 14: CHMOD DLA WYBRANYCH PLIKÓW STATYCZNYCH
+// =====================================================================
+var chmodStaticFiles = Fn.new {
+  heading.call("Nadawanie uprawnień wykonywalnych wybranym plikom")
+  chmodxIfExists.call(USR_LIBEXEC + "/hackeros-motd")
+  chmodxIfExists.call(USR_LOCAL_BIN + "/podhome")
+  chmodxIfExists.call(USR_LOCAL_BIN + "/podtemp")
+}
 
-main()
+
+// =====================================================================
+// FUNKCJA POMOCNICZA: KOPIOWANIE KATALOGU helpers/<edycja> DO config/
+// =====================================================================
+
+// Kopiuje całą zawartość podanego katalogu helperów do config/.
+// use_sudo == true -> polecenie jest poprzedzone "sudo" (zgodnie z
+// wymaganiami niektórych edycji).
+var copyHelperDir = Fn.new {|src, useSudo|
+  heading.call("Kopiowanie " + src + " do config/")
+  if (Hk.isdir(src)) {
+    mkdirp.call(CONFIG_DIR)
+    sh.call((useSudo ? "sudo " : "") + "cp -r " + Hk.quote(src) + "/. " + Hk.quote(CONFIG_DIR))
+  } else {
+    say.call("Ostrzeżenie: Nie znaleziono katalogu " + src)
+  }
+}
+
+var gamingExtras = Fn.new {
+  heading.call("Tryb --gaming: kopiowanie helpers/gaming do config/")
+  copyHelperDir.call(GAMING_HELPERS_SRC, false)
+
+  heading.call("Tryb --gaming: pobieranie binarek gaming-cli do /usr/bin")
+  mkdirp.call(TARGET_BIN)
+  for (n in ["gamescope-manager", "gaming", "gaming-cli"]) {
+    fetch.call("gaming-cli", V["gaming-cli"], n, TARGET_BIN + "/" + n)
+  }
+
+  heading.call("Tryb --gaming: pobieranie Hacker Mode")
+  var sessions = TARGET_SHARE + "/wayland-sessions"
+  mkdirp.call(TARGET_BIN)
+  mkdirp.call(sessions)
+  mkdirp.call(APPLICATIONS_DIR)
+  fetch.call("Hacker-Mode", V["Hacker Mode"], "Hacker-Mode", TARGET_BIN + "/Hacker-Mode")
+
+  var raw = "https://raw.githubusercontent.com/HackerOS-Linux-System/Hacker-Mode/main/scripts/"
+  for (pair in [["hacker-mode.desktop", sessions + "/hacker-mode.desktop"],
+                ["hacker-mode-wrapper.desktop", APPLICATIONS_DIR + "/hacker-mode-wrapper.desktop"]]) {
+    download.call(raw + pair[0], pair[1])
+    sh.call("chmod 644 " + Hk.quote(pair[1]))
+  }
+  var script = TARGET_BIN + "/hacker-mode-session"
+  download.call(raw + "hacker-mode-session", script)
+  chmodx.call(script)
+}
+
+var simplePreBuild = Fn.new {|edition, dir, useSudo|
+  heading.call("Tryb --" + edition + ": dodatkowe operacje")
+  copyHelperDir.call(dir, useSudo)
+}
+
+// =====================================================================
+// KROK 15 (TYLKO --gaming): KOPIOWANIE helpers/gaming/* DO config/
+// =====================================================================
+
+// =====================================================================
+// KROK 16 (TYLKO --gaming): BINARKI gaming-cli DO /usr/bin
+// =====================================================================
+
+// =====================================================================
+// KROK 17 (TYLKO --gaming): HACKER MODE
+// =====================================================================
+
+// Pobiera binarkę Hacker-Mode oraz pliki sesji z repo Hacker-Mode:
+//   binarka  -> /usr/bin/Hacker-Mode
+//   scripts/hacker-mode.desktop          -> /usr/share/wayland-sessions/
+//   scripts/hacker-mode-wrapper.desktop  -> /usr/share/applications/
+//   scripts/hacker-mode-session          -> /usr/bin/ (wykonywalny)
+// Wersja z packages/manifest.hk ("Hacker Mode", z prefiksem "v").
+// Pliki ze scripts/ pobierane z raw.githubusercontent.com (adres "blob"
+// zwraca stronę HTML, nie zawartość pliku).
+
+// =====================================================================
+// DODATKOWE KROKI PRE-BUILD DLA POSZCZEGÓLNYCH EDYCJI
+// =====================================================================
+
+// --hydra: kopiowanie helpers/hydra do config/ (bez sudo)
+
+// --lts: kopiowanie helpers/lts do config/ (sudo cp -r)
+
+// --gnome: kopiowanie helpers/gnome do config/ (sudo cp -r)
+
+// --xfce: kopiowanie helpers/xfce do config/ (sudo cp -r)
+
+// --nvidia: kopiowanie helpers/NVIDIA do config/ (bez sudo)
+
+// --atomic: klonowanie hammer i przeniesienie repo-HackerOS do /etc/hammer
+
+// --atomic: instalacja samego Hammer (bez Hammer Store), repo-HackerOS w
+// /etc/hammer, helpers/atomic. HackerOS-Store.desktop ZOSTAJE (klasyczny
+// branding Store) - edycja atomic używa silnika Hammer "pod spodem", ale
+// nie pokazuje osobnej aplikacji/ikony "Hammer Store".
+var atomicPreBuild = Fn.new {
+  heading.call("Tryb --atomic: dodatkowe operacje")
+  // Binarka hammer (BEZ hammer-store - edycja atomic nie ma osobnej
+  // aplikacji Hammer Store, tylko klasyczny HackerOS-Store).
+  mkdirp.call(TARGET_BIN)
+  fetch.call("hammer", V["hammer"], "hammer", TARGET_BIN + "/hammer")
+
+  heading.call("Tryb --atomic: klonowanie hammer i przenoszenie repo-HackerOS do /etc/hammer")
+  clone.call(GH + "hammer.git", HAMMER_TMP)
+  var src = HAMMER_TMP + "/repo-HackerOS"
+  if (Hk.isdir(src)) {
+    mkdirp.call(ETC_HAMMER_DIR)
+    sh.call("mv " + Hk.quote(src) + " " + Hk.quote(ETC_HAMMER_DIR + "/repo-HackerOS"))
+  } else {
+    say.call("Ostrzeżenie: Nie znaleziono katalogu " + src + " w sklonowanym repo hammer")
+  }
+  rmrf.call(HAMMER_TMP)
+
+  // repo-HackerOS z klonu hammer -> /etc/hammer
+
+  // helpers/atomic -> config/
+  copyHelperDir.call("helpers/atomic", false)
+}
+
+// ── container ──
+
+// =====================================================================
+// --container: KONTENER ROBOCZY HackerOS-Builder
+// =====================================================================
+// W odróżnieniu od --atomic (obraz OCI atomowy + ISO instalacyjne),
+// --container przygotowuje strukturę config/ dla "hackeros-builder build
+// container" -- zwykły kontener roboczy (podman/docker), bez hammer, bez
+// ISO, bez usuwania apt/apt-get z rootfs (patrz ProjectTypeContainer w
+// repo HackerOS-Builder, internal/config/config.go). main() już wykonuje
+// dla TEJ edycji dokładnie te same kroki bazowe co dla official (klon
+// HackerOS-Updates, HackerOS-Apps, narzędzia /usr/bin, gry, Hacker-Lang,
+// ... ) -- ta funkcja dokłada WYŁĄCZNIE to, co jest
+// specyficzne dla kontenera.
+
+// Ścieżka pliku źródłowego z listą pakietów kontenera -- ZWYKŁY, płaski
+// plik (jedna nazwa pakietu na linię, komentarze "#" dozwolone), NIE w
+// formacie *.list.chroot. Dostarczany osobno (poza tym repo w chwili
+// pisania tego kodu) -- patrz KROK "lista pakietów" niżej, który go
+// konwertuje do formatu jakiego oczekuje hackeros-builder.
+var CONTAINER_SRC = "helpers/container/package-lists"
+var CONTAINER_DST = PACKAGE_LISTS_DIR + "/99-container.list.chroot"
+
+var containerPreBuild = Fn.new {
+  heading.call("Tryb --container: dodatkowe operacje")
+
+  heading.call("Konwersja " + CONTAINER_SRC + " -> " + CONTAINER_DST)
+  if (!Hk.exists(CONTAINER_SRC)) {
+    Hk.die("Błąd: nie znaleziono " + CONTAINER_SRC + " -- edycja --container " +
+           "wymaga tego pliku (lista pakietów apt do zainstalowania w kontenerze, " +
+           "jedna nazwa na linię, linie zaczynające się od '#' są ignorowane).\n")
+  }
+  mkdirp.call(PACKAGE_LISTS_DIR)
+  sh.call("cp " + Hk.quote(CONTAINER_SRC) + " " + Hk.quote(CONTAINER_DST))
+  sh.call("rm -f " + Hk.quote(CONTAINER_SRC))
+
+  var removals = [
+    [PACKAGE_LISTS_DIR + "/live.list.chroot", "rm -f ", "Usunięto (tylko dla --container): "],
+    ["config/includes.chroot_after_packages/etc/calamares", "rm -rf ", "Usunięto katalog: "],
+    ["config/hooks/normal/user-setup.hook.chroot", "rm -f ", "Usunięto (tylko dla --container, brak pakietu sudo): "],
+    // Usuwa config/package-lists/live.list.chroot, cały katalog
+    // includes.chroot_after_packages/etc/calamares ORAZ hooki
+    // hooks/normal/user-setup.hook.chroot i
+    // hooks/live/plymouth-spinner-theme.hook.chroot -- wszystkie cztery są
+    // elementami PEŁNEGO środowiska graficznego (live-build/atomic),
+    // kompletnie nieodpowiednimi dla zwykłego, headless kontenera roboczego.
+    //
+    // Dlaczego CAŁY live.list.chroot, nie tylko wpisy calamares (jak robi to
+    // build/build-hackeros-atomic dla edycji --atomic): live.list.chroot to
+    // lista pakietów PEŁNEGO środowiska graficznego (plasma-desktop, sddm,
+    // dolphin, kate, ...) przygotowana pod live-build/atomic -- kompletnie
+    // nieodpowiednia dla zwykłego, headless kontenera roboczego. Jedynym
+    // źródłem prawdy o pakietach kontenera ma być
+    // CONTAINER_PACKAGE_LIST_DST (skopiowany z helpers/container/package-lists
+    // w step_container_package_list) -- hackeros-builder scala WSZYSTKIE
+    // pliki *.list.chroot w config/package-lists/ bezwarunkowo (patrz
+    // internal/liveparse/project.go w repo hackeros-builder), więc
+    // live.list.chroot musi zniknąć z tego katalogu PRZED wywołaniem
+    // hackeros-buildera, inaczej te ~50 pakietów środowiska graficznego
+    // trafiłoby do kontenera obok właściwej listy.
+    //
+    // Usunięcie samego pliku (repo jest i tak świeżym checkoutem w CI, więc
+    // nic globalnie nie psuje) jest prostsze i solidniejsze niż filtrowanie
+    // linii, i przy okazji całkowicie eliminuje potrzebę osobnego wykluczania
+    // "calamares"/"calamares-settings-debian" z tej listy -- nie ma jej już
+    // wcale.
+    //
+    // Katalog includes.chroot_after_packages/etc/calamares usuwamy mimo to,
+    // jako dodatkowe zabezpieczenie (np. gdyby package-list kontenera
+    // kiedyś przypadkiem dodał "calamares") -- ten katalog JEST kopiowany do
+    // rootfs kontenera w całości przez hackeros-builder (krok "copy
+    // includes.chroot_after_packages" w internal/rootfs/builder.go, ten sam
+    // mechanizm dla KAŻDEGO build targetu -- cloud/iso/container), więc
+    // usunięcie etc/calamares TUTAJ, PRZED wywołaniem hackeros-buildera, jest
+    // równoznaczne z "skopiuj etc/ do /etc poza katalogiem calamares".
+    //
+    // hooks/normal/user-setup.hook.chroot (POPRAWKA BŁĘDU): ten hook tworzy
+    // konto "user" z hasłem i dopisuje mu bezhasłowe sudo do
+    // /etc/sudoers.d/live-user -- sensowne dla live-ISO/atomic z pełnym
+    // środowiskiem graficznym, ale kontener NIE ma nawet pakietu "sudo" na
+    // swojej (minimalnej) liście pakietów, więc katalog /etc/sudoers.d/ w
+    // ogóle nie istnieje w chroocie i hook wywala się na
+    // "echo ... > /etc/sudoers.d/live-user: No such file or directory",
+    // przerywając cały build (hooki mają "set -e"). Usuwamy go tu z tego
+    // samego powodu co live.list.chroot/calamares wyżej -- hackeros-builder
+    // wykonuje WSZYSTKIE hooki z config/hooks/ bezwarunkowo, więc musi
+    // zniknąć PRZED wywołaniem hackeros-buildera.
+
+    // hooks/live/plymouth-spinner-theme.hook.chroot (POPRAWKA BŁĘDU): ten
+    // hook konfiguruje motyw ekranu rozruchowego (splash) Plymouth --
+    // wymaga pakietów "plymouth"/"plymouth-themes" z
+    // config/package-lists/live.list.chroot. Ten plik jest już usuwany
+    // wyżej dla --container (kontener nie ma bootloadera/initramfs w
+    // rozumieniu ekranu startowego), więc "plymouth" nigdy nie jest
+    // zainstalowany i hook wywala się na braku polecenia
+    // "plymouth-set-default-theme", przerywając cały build. Usuwamy go z
+    // tego samego powodu co user-setup.hook.chroot wyżej.
+    ["config/hooks/live/plymouth-spinner-theme.hook.chroot", "rm -f ", "Usunięto (tylko dla --container, brak pakietu plymouth): "]
+  ]
+  for (r in removals) {
+    if (Hk.exists(r[0])) {
+      // Konwertuje CONTAINER_PACKAGE_LIST_SRC (płaski plik) na
+      // CONTAINER_PACKAGE_LIST_DST (*.list.chroot) -- hackeros-builder scala
+      // WSZYSTKIE pliki *.list.chroot w config/package-lists/ (patrz
+      // internal/liveparse/project.go w repo hackeros-builder), więc wystarczy
+      // skopiować zawartość pod nazwą kończącą się na ".list.chroot"; nie trzeba
+      // nic parsować ani scalać ręcznie w Lua.
+
+      // POPRAWKA BŁĘDU: CONTAINER_PACKAGE_LIST_SRC nazywa się DOKŁADNIE tak
+      // samo jak PACKAGE_LISTS_DIR bez prefiksu "config/" (obydwa to
+      // "package-lists") -- to zwykły PLIK, ale PACKAGE_LISTS_DIR to
+      // KATALOG live-build/hackeros-buildera. Skoro jego zawartość jest już
+      // bezpiecznie skopiowana wyżej do CONTAINER_PACKAGE_LIST_DST, sam plik
+      // źródłowy nie jest już nigdzie potrzebny -- usuwamy go TUTAJ, PRZED
+      // wywołaniem copy_helper_dir("helpers/container", false) w
+      // step_container_pre_build(). W przeciwnym razie "cp -r
+      // helpers/container/. config/" próbowałoby nadpisać KATALOG
+      // config/package-lists tym PLIKIEM i wywalało się z
+      // "cp: cannot overwrite directory ... with non-directory".
+      sh.call(r[1] + Hk.quote(r[0]))
+      say.call(r[2] + r[0])
+    }
+  }
+
+  heading.call("Tryb --container: pobieranie dodatkowych narzędzi deweloperskich do /usr/bin")
+  mkdirp.call(TARGET_BIN)
+  var extra = [
+    ["hackerc", "hackerc", "HackerScript", V["HackerScript"]],
+    ["hsharp", "h#", "H-Sharp", V["H#"]],
+    ["bit", "bit", "bit", V["bit"]],
+    ["hackeros-builder", "hackeros-builder", "HackerOS-Builder", V["HackerOS Builder"]],
+    ["hammer", "hammer", "hammer", V["hammer"]]
+  ]
+  for (t in extra) fetch.call(t[2], t[3], t[0], TARGET_BIN + "/" + t[1])
+
+  // Pobiera do TARGET_BIN (config/includes.chroot_after_packages/usr/bin)
+  // binarki DODATKOWE, instalowane WYŁĄCZNIE w kontenerze -- NIE trafiają do
+  // żadnej innej edycji. Ten katalog jest kopiowany przez hackeros-builder
+  // 1:1 do rootfs/usr/ (patrz komentarz przy remove_calamares_from_config
+  // wyżej) -- stąd "kopiowanie do /usr/" opisane w wymaganiach dzieje się
+  // automatycznie, bez dodatkowego kodu tutaj.
+
+  // Pola: asset = nazwa pliku w release na GitHubie,
+  //       dest  = nazwa pliku docelowego w /usr/bin (może się różnić).
+  // Wersje pochodzą z manifestu (zawierają już prefiks "v", np. v0.1.0,
+  // więc NIE dokładamy drugiego "v" do URL-a).
+
+  // HackerScript: tylko binarka hackerc.
+
+  // H#: pobierane jako "hsharp", ale instalowane jako /usr/bin/h#.
+
+  // bit: https://github.com/HackerOS-Linux-System/bit/releases/download/<ver>/bit
+
+  // hammer jest też pobierany dla --atomic (step_atomic_pre_build), ale
+  // to ODDZIELNE miejsce w drzewie -- kontener dostaje własną kopię.
+
+  // --container: lista pakietów, usunięcie Calamares, dodatkowe binarki,
+  // helpers/container -> config/. Wszystkie inne narzędzia (HackerOS-Apps,
+  // /usr/bin, gry, Hacker-Lang, ...) są już pobrane przez
+  // main() PRZED wywołaniem tej funkcji -- dokładnie te same kroki co dla
+  // official, więc nie są tu powtarzane.
+
+  // helpers/container -> config/ (np. config.hk z [project] -> type =>
+  // container; patrz plik dostarczony razem z tą zmianą). Analogicznie
+  // do copy_helper_dir("helpers/atomic", false).
+  copyHelperDir.call("helpers/container", false)
+}
+
+// ── HWDE ──
+var hwdeFromSource = Fn.new {
+  if (OPTIONS["from_source"]) return true
+  var env = Hk.lower(Hk.env("HWDE_FROM_SOURCE", ""))
+  return env == "1" || env == "true" || env == "yes"
+}
+
+var hwdeClone = Fn.new {|ref|
+  // =====================================================================
+  // --hwde: EDYCJA Z ŚRODOWISKIEM HWDE (labwc) ZAMIAST KDE PLASMA
+  // =====================================================================
+  // Edycja HWDE wykonuje WSZYSTKIE kroki bazowe official (klon
+  // HackerOS-Updates, HackerOS-Apps, narzędzia /usr/bin, gry, Hacker-Lang,
+  // ... ) -- robi to main() przed wywołaniem funkcji niżej.
+  // step_hwde_pre_build dokłada tylko to, co specyficzne dla HWDE:
+  //   1. helpers/HWDE -> config/ (lista pakietów z labwc + konfiguracja SDDM),
+  //   2. usunięcie z listy pakietów official składników KDE Plasma,
+  //   3. binarka /usr/bin/hwde (z wydania ALBO zbudowana ze źródeł),
+  //   4. pliki sesji/motywu/przykłady/dokumentacja HWDE.
+
+  // Czy HWDE ma być budowane ze źródeł: flaga --from-source albo zmienna
+  // środowiskowa HWDE_FROM_SOURCE=1/true/yes (wygodne w CI).
+
+  // Klonuje repo HWDE do HWDE_TMP. ref (branch/tag) jest opcjonalny.
+
+  // Instaluje jeden plik z klonu HWDE do drzewa config/. required == true
+  // -> brak pliku przerywa build (bez sesji HWDE ISO byłoby bezużyteczne).
+
+  // Odpowiednik data/scripts/install.hl z repo HWDE, ale zamiast / celem jest
+  // drzewo config/includes.chroot_after_packages (trafia do rootfs ISO).
+  // Binarkę hwde instaluje osobna funkcja (zależnie od trybu).
+
+  // Tryb domyślny: gotowa binarka z wydania GitHub.
+  //   https://github.com/HackerOS-Linux-System/HWDE/releases/download/<wersja z manifest.hk>/hwde
+
+  // Tryb --from-source: klon repo HWDE, pobranie bit i hackerc (wersje z
+  // manifest.hk), a następnie samo "bit build --release" w sklonowanym repo.
+  // Wymaga zainstalowanego Rusta (>= 1.86 wg README HWDE) i bibliotek
+  // systemowych potrzebnych bibliotece gui -- przygotowuje je workflow CI.
+
+  // 1. narzędzia: bit i hackerc (HackerScript) z wydań, wg manifest.hk
+  rmrf.call(HWDE_TMP)
+  var cmd = "git clone --depth 1 "
+  if (ref != null && ref != "") cmd = cmd + "--branch " + Hk.quote(ref) + " "
+  // 2. klon repo HWDE (HWDE_REF pozwala przypiąć branch/tag)
+
+  // 3. właśnie to: uruchamiamy po prostu bit (hackerc jest w PATH, bo bit
+  // wywołuje go przy kompilacji)
+  sh.call(cmd + Hk.quote(HWDE_REPO_URL) + " " + Hk.quote(HWDE_TMP))
+}
+
+var hwdeInstall = Fn.new {|rel, dst, mode, required|
+  var src = HWDE_TMP + "/" + rel
+  if (!Hk.exists(src)) {
+    if (required) Hk.die("Błąd: w repo HWDE brakuje wymaganego pliku: " + rel + "\n")
+    say.call("Ostrzeżenie: w repo HWDE brak pliku " + rel + " - pomijam")
+    return
+  }
+  sh.call("install -D -m " + mode + " " + Hk.quote(src) + " " + Hk.quote(dst))
+}
+
+var hwdeSupportFiles = Fn.new {
+  heading.call("HWDE: pliki sesji, motyw, przykłady i dokumentacja")
+  hwdeInstall.call("session/hwde-session", TARGET_BIN + "/hwde-session", "755", true)
+  hwdeInstall.call("session/hwde.desktop", TARGET_SHARE + "/wayland-sessions/hwde.desktop", "644", true)
+  hwdeInstall.call("session/hwde-settings.desktop", APPLICATIONS_DIR + "/hwde-settings.desktop", "644", false)
+  hwdeInstall.call("data/themes/HWDE/openbox-3/themerc", TARGET_SHARE + "/themes/HWDE/openbox-3/themerc", "644", false)
+  for (n in ["hwde.conf", "custom.css", "rc-extra.xml"]) {
+    hwdeInstall.call("examples/" + n, TARGET_SHARE + "/hwde/examples/" + n, "644", false)
+  }
+  hwdeInstall.call("data/scripts/remove.hl", TARGET_SHARE + "/hwde/scripts/remove.hl", "755", false)
+  hwdeInstall.call("LICENSE", TARGET_SHARE + "/licenses/hwde/LICENSE", "644", false)
+  var docs = ["README.md", "docs/CONFIG.md", "docs/CUSTOMIZATION.md", "docs/ARCHITECTURE.md", "docs/WALLPAPERS.md"]
+  for (doc in docs) hwdeInstall.call(doc, TARGET_SHARE + "/doc/hwde/" + Hk.basename(doc), "644", false)
+}
+
+var hwdeReleaseBinary = Fn.new {
+  heading.call("HWDE: pobieranie binarki z wydania " + V["HWDE"])
+  mkdirp.call(TARGET_BIN)
+  var dest = TARGET_BIN + "/hwde"
+  download.call(HWDE_RELEASES_URL + "/" + V["HWDE"] + "/hwde", dest)
+  chmodx.call(dest)
+}
+
+var hwdeBuild = Fn.new {
+  heading.call("HWDE: budowanie ze źródeł (bit " + V["bit"] + ", hackerc " + V["HackerScript"] + ")")
+  rmrf.call(HWDE_TOOLS_TMP)
+  mkdirp.call(HWDE_TOOLS_BIN)
+  fetch.call("bit", V["bit"], "bit", HWDE_TOOLS_BIN + "/bit")
+  fetch.call("HackerScript", V["HackerScript"], "hackerc", HWDE_TOOLS_BIN + "/hackerc")
+  if (!Hk.run("command -v cargo >/dev/null 2>&1")) {
+    say.call("Ostrzeżenie: nie znaleziono cargo w PATH - bit build --release wymaga Rusta (>= 1.86).")
+  }
+  hwdeClone.call(Process.env("HWDE_REF"))
+  sh.call("cd " + Hk.quote(HWDE_TMP) + " && env PATH=" + Hk.quote(HWDE_TOOLS_BIN) + ":\"$PATH\" bit build --release")
+
+  // 4. wynik: ./hwde (README HWDE); na wszelki wypadek szukamy też głębiej
+  var built = HWDE_TMP + "/hwde"
+  if (!Hk.exists(built)) {
+    built = capture.call("find " + Hk.quote(HWDE_TMP) + " -type f -name hwde -perm -u+x " +
+        "-not -path '*/.git/*' -not -path '*/data/*' -not -path '*/session/*' 2>/dev/null | head -n 1")
+  }
+  if (built == "" || !Hk.exists(built)) {
+    Hk.die("Błąd: bit build --release nie wytworzył binarki hwde w " + HWDE_TMP + "\n")
+  }
+  mkdirp.call(TARGET_BIN)
+  sh.call("install -m 755 " + Hk.quote(built) + " " + Hk.quote(TARGET_BIN + "/hwde"))
+}
+
+var KDE_PREFIXES = ["plasma-", "kde-plasma", "kwin"]
+var KDE_EXACT = [
+  "plasma", "kde-standard", "kde-full", "kscreen", "powerdevil", "kdeplasma-addons", "kinfocenter",
+  "systemsettings", "bluedevil", "kde-config-sddm", "xdg-desktop-portal-kde", "khotkeys",
+  "ksystemstats", "kactivitymanagerd", "kmenuedit", "milou", "drkonqi"
+]
+
+var isKdeShell = Fn.new {|name|
+  if (name == "plasma-integration") return false
+  return KDE_EXACT.contains(name) || KDE_PREFIXES.any {|p| name.startsWith(p) }
+}
+
+var hwdeRemoveKde = Fn.new {
+  heading.call("HWDE: usuwanie składników KDE Plasma z listy pakietów official")
+  var path = PACKAGE_LISTS_DIR + "/live.list.chroot"
+  var content = Hk.read(path)
+  if (content == null) {
+    say.call("Ostrzeżenie: nie znaleziono " + path + " - nie ma z czego usuwać pakietów KDE (pomijam)")
+    return
+  }
+  var kept = []
+  var removed = []
+  for (line in Hk.lines(content)) {
+    var hash = line.indexOf("#")
+    var code = Hk.trim(hash < 0 ? line : Hk.slice(line, 0, hash))
+    for (ws in ["\t", "\r", "\x0b", "\x0c"]) code = code.replace(ws, " ")
+    // Usuwa z config/package-lists/live.list.chroot (lista pakietów official)
+    // składniki KDE Plasma, żeby HWDE był jedynym środowiskiem graficznym.
+    // ZOSTAJĄ: sddm (menedżer logowania - sesja HWDE jest zwykłą sesją
+    // Wayland), aplikacje KDE (dolphin, kate, konsole, ...) i
+    // plasma-integration (motyw platformy Qt dla aplikacji). Zmień tabele
+    // niżej, jeśli ma być inaczej.
+
+    // nazwa pakietu = pierwszy token linii bez komentarza
+    var name = code.split(" ")[0]
+    if (name != "" && isKdeShell.call(name)) {
+      removed.add(name)
+    } else {
+      kept.add(line)
+    }
+  }
+  if (!Hk.write(path, kept.join("\n") + "\n")) Hk.die("Błąd: nie można zapisać: " + path + "\n")
+  say.call("Usunięto z " + path + " (" + removed.count.toString + "): " +
+           (removed.count > 0 ? removed.join(", ") : "(nic)"))
+}
+
+var hwdePatchSddm = Fn.new {
+  heading.call("HWDE: podmiana sesji Plasma -> HWDE w konfiguracji SDDM")
+  var etc = "config/includes.chroot_after_packages/etc"
+  var targets = []
+  if (Hk.exists(etc + "/sddm.conf")) targets.add(etc + "/sddm.conf")
+  if (Hk.isdir(etc + "/sddm.conf.d")) {
+    var found = Process.capture("find " + Hk.quote(etc + "/sddm.conf.d") + " -type f -name '*.conf' 2>/dev/null")
+    targets.addAll(Hk.lines(found))
+  }
+  if (targets.count == 0) {
+    say.call("Brak plików konfiguracyjnych SDDM w " + etc + " - nic do podmiany")
+    return
+  }
+  for (path in targets) {
+    // Jeśli official ma w configu SDDM autologin/sesję na Plasmę, podmieniamy
+    // ją na sesję HWDE (hwde.desktop). Dotyczy tylko linii Session=...plasma...
+
+    // zwykłe -E (bez wieloznaczności \s) - plik jest tekstem INI
+    Hk.sh("sed -i -E 's/^([[:space:]]*Session[[:space:]]*=).*plasma.*$/\\1hwde.desktop/I' " + Hk.quote(path), true)
+  }
+}
+
+var hwdePreBuild = Fn.new {
+  heading.call("Tryb --hwde: dodatkowe operacje")
+  var fromSource = hwdeFromSource.call()
+  say.call("HWDE " + V["HWDE"] + " - tryb: " +
+           (fromSource ? "BUDOWANIE ZE ŹRÓDEŁ (bit build --release)" : "binarka z wydania GitHub"))
+
+  // 1. helpers/HWDE -> config/ (bez sudo: dalsze kroki zapisują do tych
+  // samych katalogów jako zwykły użytkownik)
+  copyHelperDir.call(HWDE_HELPERS_SRC, false)
+  // hooki z helpers/HWDE/hooks muszą być wykonywalne (cp -r nie zawsze
+  // zachowuje bit x, np. po rozpakowaniu z .zip). Hook 9990-hwde-no-lxqt
+  // usuwa sesję LXQt (wciągniętą przez lxqt-policykit) i ustawia labwc
+  // jako jej WM - bez tego może wyskoczyć "Welcome to LXQt".
+  Hk.sh("find config/hooks -type f -name '*.hook.*' -exec chmod +x {} +", true)
+
+  hwdeRemoveKde.call()
+  hwdePatchSddm.call()
+
+  if (fromSource) {
+    hwdeBuild.call()
+  } else {
+    hwdeReleaseBinary.call()
+    hwdeClone.call(V["HWDE"])
+  }
+  hwdeSupportFiles.call()
+
+  rmrf.call(HWDE_TMP)
+  rmrf.call(HWDE_TOOLS_TMP)
+}
+
+var preBuild = Fn.new {|edition|
+  if (edition == "hydra") simplePreBuild.call("hydra", "helpers/hydra", false)
+  if (edition == "lts") simplePreBuild.call("lts", "helpers/lts", true)
+  if (edition == "gnome") simplePreBuild.call("gnome", "helpers/gnome", true)
+  if (edition == "xfce") simplePreBuild.call("xfce", "helpers/xfce", true)
+  if (edition == "nvidia") simplePreBuild.call("nvidia", "helpers/NVIDIA", false)
+  if (edition == "atomic") atomicPreBuild.call()
+  if (edition == "container") containerPreBuild.call()
+  if (edition == "hwde") hwdePreBuild.call()
+}
+
+// Edycje cybersecurity uruchamiaja w chroocie install.wren (hooki), wiec interpreter
+// musi trafic do obrazu. W repozytoriach Debiana nie ma paczki wren.
+var installWrenIntoImage = Fn.new {
+  heading.call("Kopiowanie interpretera Wren do obrazu (/usr/local/bin/wren)")
+  var wren = capture.call("command -v wren")
+  if (wren == "") Hk.die("Błąd: nie znaleziono 'wren' w PATH - uruchom tools/wren/install-wren.sh\n")
+  sh.call("install -D -m 755 " + Hk.quote(wren) + " " + Hk.quote(USR_LOCAL_BIN + "/wren"))
+}
+
+
+// 2. KDE Plasma precz, SDDM na sesję HWDE
+
+// 3. binarka hwde + repo ze wspierającymi plikami
+
+// pliki sesji muszą pochodzić z TEGO SAMEGO wydania co binarka
+
+// 4. pliki sesji, motyw, przykłady, dokumentacja
+
+// Tabela dowiązująca klucz pre_build z EDITIONS do konkretnej funkcji.
+
+// =====================================================================
+// KROK 16.5: PODMIANA TŁA BOOTLOADERA (splash.svg) NA GRAFIKĘ HackerOS
+// =====================================================================
+
+// Podmienia domyślny plik splash.svg zaszyty w plikach systemowych
+// pakietu live-build (/usr/share/live/build/bootloaders/splash.svg) na
+// własną grafikę HackerOS (packages/splash.svg).
+//
+// Skąd bierze się domyślne tło: pakiet live-build trzyma jeden wspólny
+// plik źródłowy splash.svg, z którego w trakcie etapu "lb binary" są
+// generowane tła w odpowiednich formatach/rozdzielczościach osobno dla
+// każdego bootloadera (isolinux/syslinux oraz grub-pc/grub-efi). Dzięki
+// temu wystarczy podmienić ten JEDEN plik źródłowy .svg - nie trzeba nic
+// ręcznie przeliczać ani przerabiać na PNG/LSS w konkretnych rozdzielczościach.
+//
+// Co ZOSTAJE bez zmian: wpisy tekstowe menu ("Live (amd64)" / "Live
+// (amd64 failsafe)" / "Utilities"), obsługa klawiszy ENTER/TAB itd. - to
+// wszystko żyje w osobnych plikach szablonów (menu.cfg / stdmenu.cfg /
+// live.cfg.in) i nie jest tu ruszane. Zmienia się WYŁĄCZNIE grafika tła.
+//
+// Musi się wykonać PO instalacji live-build (patrz krok "Instalacja
+// live-build" w workflow CI), ale PRZED uruchomieniem właściwego builda
+// (step_run_build), bo to on odpala "lb build", które faktycznie
+// konwertuje splash.svg na tła dla poszczególnych bootloaderów.
+var applyBootSplash = Fn.new {
+  heading.call("Podmiana tła bootloadera (splash.svg) na grafikę HackerOS")
+  if (!Hk.exists(OUR_SPLASH)) {
+    Hk.die("Błąd: nie znaleziono " + OUR_SPLASH + " w repozytorium - pomijam podmianę tła bootloadera.\n")
+  }
+  if (!Hk.isdir(LB_BOOTLOADERS_DIR)) {
+    say.call("Ostrzeżenie: katalog " + LB_BOOTLOADERS_DIR + " nie istnieje " +
+             "(live-build nie jest jeszcze zainstalowany na tym etapie?) - pomijam podmianę tła bootloadera.")
+    return
+  }
+  if (Hk.exists(SYSTEM_SPLASH)) {
+    sh.call("sudo cp -f " + Hk.quote(OUR_SPLASH) + " " + Hk.quote(SYSTEM_SPLASH))
+    say.call("Podmieniono " + SYSTEM_SPLASH + " na " + OUR_SPLASH)
+  } else {
+    say.call("Ostrzeżenie: nie znaleziono " + SYSTEM_SPLASH + " w tej wersji live-build - sprawdzam dodatkowe lokalizacje.")
+  }
+
+  var findFiles = Fn.new {|name|
+    return Hk.lines(Process.capture("find " + Hk.quote(LB_BOOTLOADERS_DIR) +
+        " -mindepth 2 -type f -name '" + name + "' 2>/dev/null"))
+  }
+  for (path in findFiles.call("splash.svg")) {
+    say.call("Znaleziono dodatkowy plik tła bootloadera (svg): " + path + " - podmieniam")
+    sh.call("sudo cp -f " + Hk.quote(OUR_SPLASH) + " " + Hk.quote(path))
+  }
+  for (path in findFiles.call("splash.png")) {
+    say.call("Znaleziono dodatkowy plik tła bootloadera (png): " + path)
+    var convert = null
+    if (Hk.run("command -v rsvg-convert >/dev/null 2>&1")) {
+      convert = "rsvg-convert " + Hk.quote(OUR_SPLASH) + " -o /tmp/hackeros-splash.png"
+    } else if (Hk.run("command -v convert >/dev/null 2>&1")) {
+      convert = "convert " + Hk.quote(OUR_SPLASH) + " /tmp/hackeros-splash.png"
+    }
+    if (convert != null) {
+      Hk.sh(convert, true)
+      Hk.sh("sudo cp -f /tmp/hackeros-splash.png " + Hk.quote(path), true)
+    } else {
+      say.call("Ostrzeżenie: brak rsvg-convert/convert - nie mogę przekonwertować " + OUR_SPLASH +
+               " do PNG, pomijam " + path)
+    }
+  }
+  say.call("Podmiana tła bootloadera zakończona.")
+}
+
+
+// Główny plik używany przez live-build do generowania teł dla
+// isolinux/syslinux oraz grub-pc/grub-efi.
+
+// Zabezpieczenie na wypadek innej wersji live-build, która trzyma
+// dodatkowe/osobne pliki tła per-bootloader (np. w podkatalogach
+// grub-pc/, grub-efi/, isolinux/, syslinux/, syslinux_common/).
+//
+// Pliki *.svg podmieniamy 1:1 (to zwykła grafika wektorowa - taka
+// sama jak nasza). Pliki *.png NIE są nadpisywane surową zawartością
+// SVG (to zepsułoby plik) - próbujemy je realnie przekonwertować
+// narzędziem rsvg-convert/convert, jeśli jest dostępne; jeśli nie,
+// tylko ostrzegamy i zostawiamy oryginał bez zmian.
+
+// =====================================================================
+// KROK 17: URUCHOMIENIE SKRYPTU BUDUJĄCEGO SYSTEM
+// =====================================================================
+
+// Wybiera skrypt budujący zależnie od edycji: dla edycji w pełni
+// obsługiwanych (np. gaming, blue, hydra, lts, xfce) używa
+// build_script z EDITIONS; dla edycji placeholder (jeszcze nieobsłużonych)
+// i dla builda domyślnego używa build/build-hackeros.
+var runBuild = Fn.new {|edition|
+  var script = "build/build-hackeros"
+  if (edition == "server") {
+    say.call("Uwaga: flaga --" + edition + " jest obecnie placeholderem - dedykowana logika zostanie " +
+             "dodana w przyszłości. Uruchamiam standardowy build-hackeros.")
+  } else if (edition != null) {
+    script = "build/build-hackeros-" + edition
+  }
+  heading.call("Wszystkie operacje plikowe zakończone. Uruchamianie " + script)
+  if (!Hk.exists(script)) Hk.die("Błąd: Skrypt " + script + " nie istnieje!\n")
+  chmodx.call(script)
+  sh.call("wren " + Hk.quote(script))
+}
+
+var edition = parseFlag.call(Process.arguments)
+
+say.call("=== Rozpoczynanie przygotowania struktury systemu HackerOS" +
+         (edition != null ? " (edycja: --" + edition + ")" : "") + " ===")
+
+cloneUpdatesRepo.call()
+downloadApps.call()
+downloadBinTools.call(edition)
+extractArchives.call()
+copyDesktopFiles.call()
+cleanupUpdatesRepo.call()
+downloadVivaldi.call(edition)
+downloadHackerTools.call()
+downloadSteamBin.call(edition)
+downloadGames.call()
+hackerLang.call()
+hnmSkel.call()
+mkdirp.call(HACKEROS_SKEL)
+chmodStaticFiles.call()
+
+if (edition == "gaming") gamingExtras.call()
+
+preBuild.call(edition)
+
+if (edition == "cybersecurity" || edition == "cybersecurity-default") installWrenIntoImage.call()
+
+// Od teraz build/build-hackeros* to skrypty Lua, nie bash - uruchamiamy je
+// jawnie przez interpreter lua5.5 (shebang w pliku i tak na to wskazuje,
+// ale jawne wywołanie jest pewniejsze niezależnie od uprawnień/PATH).
+
+// =====================================================================
+// GŁÓWNA FUNKCJA
+// =====================================================================
+
+// --container nigdy nie ma zainstalowanego live-build/GRUB/isolinux
+// (to zwykły rootfs roboczy, bez bootloadera w ogóle) -- ten krok już
+// i tak bezpiecznie pomija się sam (patrz brak LB_BOOTLOADERS_DIR
+// wyżej), ale skoro wiemy to z góry dla tej konkretnej edycji, nie ma
+// sensu go w ogóle uruchamiać/wypisywać dla niej.
+if (edition != "container") applyBootSplash.call()
+
+runBuild.call(edition)
