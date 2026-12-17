@@ -8,10 +8,10 @@
 # helpers/cybersecurity/hooks/normal/unpack-hackeros-cybersecurity-tools.hook.chroot),
 # publikowany w repo:
 #   https://github.com/HackerOS-Linux-System/cybersecurity-tools
-#   (plik: scripts/for-editions/install.lua)
+#   (plik: scripts/for-editions/install.wren)
 #
 # Roznica dla edycji cybersecurity-default: skrypt jest uruchamiany
-# z dodatkowa flaga "--default", ktora (wg skryptu install.lua)
+# z dodatkowa flaga "--default", ktora (wg skryptu install.wren)
 # wybiera okrojony/dopasowany do tej edycji zestaw narzedzi red team
 # zamiast pelnego zestawu instalowanego w edycji cybersecurity.
 #
@@ -26,10 +26,9 @@
 # ktory buduje narzedzia ze zrodel) - oba etapy wykonuja sie wiec w tym
 # samym buildzie, jeden po drugim.
 #
-# Skrypt jest napisany w Lua i wykonywany interpreterem "lua5.5"
-# (pakiet lua5.5 jest czescia bazowej listy pakietow - patrz
-# config/package-lists/live.list.chroot - wiec jest obecny w chroot
-# zanim ten hook sie wykona).
+# Skrypt jest napisany w Wren i wykonywany interpreterem "wren" (z latka
+# HackerOS - tools/wren/). Debian nie ma takiej paczki, wiec build.wren
+# kopiuje binarke do config/includes.chroot_after_packages/usr/local/bin/.
 #
 # Styl bledoodpornosci jest spojny z reszta hookow tej edycji
 # (helpers/cybersecurity-default/hooks/live/build-red-team-tools.hook.chroot):
@@ -41,9 +40,9 @@ set -u
 export DEBIAN_FRONTEND=noninteractive
 
 LOG_FILE="/var/log/hackeros-red-team-tools-unpack.log"
-SCRIPT_URL="https://raw.githubusercontent.com/HackerOS-Linux-System/cybersecurity-tools/main/scripts/for-editions/install.lua"
+SCRIPT_URL="https://raw.githubusercontent.com/HackerOS-Linux-System/cybersecurity-tools/main/scripts/for-editions/install.wren"
 WORK_DIR="$(mktemp -d /tmp/hackeros-red-team-tools.XXXXXX)"
-SCRIPT_PATH="$WORK_DIR/install.lua"
+SCRIPT_PATH="$WORK_DIR/install.wren"
 
 mkdir -p "$(dirname "$LOG_FILE")"
 : > "$LOG_FILE"
@@ -63,21 +62,21 @@ if ! curl -fsSL -A "HackerOS-red-team-tools-hook/1.0" -o "$SCRIPT_PATH" "$SCRIPT
 fi
 
 if [ ! -s "$SCRIPT_PATH" ]; then
-    echo "BLAD: pobrany plik install.lua jest pusty" >&2
+    echo "BLAD: pobrany plik install.wren jest pusty" >&2
     exit 0
 fi
 
-if ! command -v lua5.5 >/dev/null 2>&1; then
-    echo "BLAD: interpreter 'lua5.5' nie jest dostepny w PATH - sprawdz czy pakiet" >&2
-    echo "      lua5.5 jest obecny w package-lists tej edycji." >&2
+if ! command -v wren >/dev/null 2>&1; then
+    echo "BLAD: interpreter 'wren' nie jest dostepny w PATH - build.wren powinien" >&2
+    echo "      skopiowac go do config/includes.chroot_after_packages/usr/local/bin/wren." >&2
     exit 0
 fi
 
-echo "=== Uruchamianie install.lua --default (edycja cybersecurity-default) ==="
-if lua5.5 "$SCRIPT_PATH" --default; then
-    echo "=== install.lua --default zakonczyl sie powodzeniem ==="
+echo "=== Uruchamianie install.wren --default (edycja cybersecurity-default) ==="
+if wren "$SCRIPT_PATH" --default; then
+    echo "=== install.wren --default zakonczyl sie powodzeniem ==="
 else
-    echo "BLAD: install.lua --default zakonczyl sie bledem - sprawdz log powyzej." >&2
+    echo "BLAD: install.wren --default zakonczyl sie bledem - sprawdz log powyzej." >&2
 fi
 
 exit 0
