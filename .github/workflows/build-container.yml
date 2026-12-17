@@ -2,7 +2,7 @@ name: Build HackerOS (Container)
 # Odpowiednik build-immuntable.yml, ale zamiast obrazu OCI atomowego +
 # ISO (edycje atomic/cybersecurity-default) buduje ZWYKLY kontener
 # roboczy HackerOS-Builder -- "hackeros-builder build container" wywolane
-# przez build.lua --container (patrz build/build-hackeros-container).
+# przez build.wren --container (patrz build/build-hackeros-container).
 # Bez hammer, bez Calamares/ISO, bez debootstrap "forky" (release =
 # trixie w helpers/container/config.hk) -- ta sama para narzedzi
 # (debootstrap/chroot/sandbox) co edycje immutable, ale mniej ich
@@ -13,8 +13,8 @@ on:
     inputs:
       hackeros_builder_source:
         description: >-
-          Skad wziac narzedzie hackeros-builder. "source" = git clone + go build
-          (czysty Go, bez make/Makefile -- repo HackerOS-Builder celowo go nie ma;
+          Skad wziac narzedzie hackeros-builder. "source" = git clone + bit build (H#)
+          (repo HackerOS-Builder jest napisane w H#;
           zawsze aktualne, dluzej trwa). "latest-release" / "specific-release" =
           pobranie gotowej binarki z GitHub Releases repo HackerOS-Builder
           (szybciej, wymaga zeby to repo faktycznie publikowalo asset
@@ -37,14 +37,15 @@ on:
   push:
     branches: [ "official" ]
     paths:
-      - "build.lua"
+      - "build.wren"
+      - "lib/**"
+      - "tools/wren/**"
       - "build/build-hackeros-container"
       - "helpers/container/**"
       - "packages/manifest.hk"
       - "config/includes.chroot_after_packages/**"
       - ".github/workflows/build-container.yml"
 env:
-  LUA_VERSION: "5.5.0"
   HACKEROS_BUILDER_REPO: "HackerOS-Linux-System/HackerOS-Builder"
 # BEZ tego bloku każdy push do packages/manifest.hk (a edytowaliśmy ten
 # plik wielokrotnie z rzędu) kolejkuje KOLEJNY, w pełni niezależny run
@@ -90,9 +91,9 @@ jobs:
         run: |
           # UWAGA: nie instalujemy tu jawnie "make" ani "gcc" -- oba sa i tak
           # sciagane tranzytywnie przez "build-essential" (Depends: gcc, make,
-          # ...), potrzebne WYLACZNIE do zbudowania Lua ze zrodel kilka krokow
+          # ...), potrzebne WYLACZNIE do zbudowania Wrena ze zrodel kilka krokow
           # nizej. Repo HackerOS-Builder CELOWO nie ma Makefile'a -- budujemy
-          # je czystym "go build", bez "make".
+          # je przez "bit build" (H#).
           sudo apt-get install -y --no-install-recommends \
             tar \
             git \
@@ -108,23 +109,9 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y python3.13 python3.13-venv python3.13-dev
 
-      - name: Budowa i instalacja Lua ${{ env.LUA_VERSION }} ze zrodel
-        run: |
-          curl -fL -o "lua-${LUA_VERSION}.tar.gz" \
-            "https://www.lua.org/ftp/lua-${LUA_VERSION}.tar.gz"
-          tar -xzf "lua-${LUA_VERSION}.tar.gz"
-          cd "lua-${LUA_VERSION}"
-          make linux -j"$(nproc)"
-          sudo make install
-          cd ..
-          # Domyslny "make install" Lua instaluje binarki jako `lua`/`luac`
-          # (bez numeru wersji), a nasz workflow oraz build.lua wywoluja
-          # jawnie `lua5.5`. Tworzymy symlinki, zeby `lua5.5`/`luac5.5`
-          # wskazywaly na swiezo zbudowana instalacje.
-          sudo ln -sf "$(command -v lua)" /usr/local/bin/lua5.5
-          sudo ln -sf "$(command -v luac)" /usr/local/bin/luac5.5
-          hash -r
-          lua5.5 -v
+      - name: Budowa i instalacja Wren (z łatką HackerOS)
+        # Oficjalny wren-cli nie umie uruchamiać poleceń - patrz tools/wren/.
+        run: bash tools/wren/install-wren.sh
 
       - name: Instalacja narzedzi hackeros-builder (debootstrap)
         run: |
@@ -137,10 +124,22 @@ jobs:
             debootstrap \
             debian-archive-keyring
 
-      - name: Instalacja Go
-        uses: actions/setup-go@v5
-        with:
-          go-version: "1.22"
+      - name: Instalacja H# i bit (do budowy hackeros-builder ze źródeł)
+        if: ${{ (inputs.hackeros_builder_source || 'source') == 'source' }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$HOME/hackeros-bin"
+          for pair in H-Sharp:hsharp bit:bit; do
+            curl -fsSL --retry 5 --retry-delay 3 -o "$HOME/hackeros-bin/${pair#*:}" \
+              "https://github.com/HackerOS-Linux-System/${pair%:*}/releases/latest/download/${pair#*:}"
+            chmod +x "$HOME/hackeros-bin/${pair#*:}"
+          done
+          ln -sf hsharp "$HOME/hackeros-bin/h#"
+          echo "$HOME/hackeros-bin" >> "$GITHUB_PATH"
+          git clone --depth 1 https://github.com/HackerOS-Linux-System/H-Sharp.git "$RUNNER_TEMP/H-Sharp"
+          sudo mkdir -p "/usr/lib/HackerOS/H#"
+          sudo rm -rf "/usr/lib/HackerOS/H#/std"
+          sudo cp -a "$RUNNER_TEMP/H-Sharp/std" "/usr/lib/HackerOS/H#/std"
 
       - name: Pozyskanie hackeros-builder (zrodlo = ${{ inputs.hackeros_builder_source }})
         env:
@@ -149,16 +148,12 @@ jobs:
           set -e
           case "${{ inputs.hackeros_builder_source || 'source' }}" in
             source)
-              # git clone + go build -- BEZ "make" i BEZ "go mod vendor": repo
-              # HackerOS-Builder celowo nie ma Makefile'a, wiec budujemy
-              # WYLACZNIE golangiem. "go mod tidy" uzupelnia/weryfikuje go.sum
-              # (na wypadek gdyby w danym commicie byl niekompletny).
+              # HackerOS-Builder jest napisany w H# - budujemy go przez "bit".
               rm -rf /tmp/hackeros-builder-src
               git clone --depth 1 "https://github.com/${HACKEROS_BUILDER_REPO}.git" /tmp/hackeros-builder-src
               cd /tmp/hackeros-builder-src
-              go mod tidy
-              go build -trimpath -ldflags="-s -w" -o hackeros-builder .
-              sudo install -Dm755 hackeros-builder /usr/local/bin/hackeros-builder
+              bit build --release
+              sudo install -Dm755 cache/build/release/hackeros-builder /usr/local/bin/hackeros-builder
               cd -
               ;;
 
@@ -200,7 +195,7 @@ jobs:
           esac
           hackeros-builder --version || true
 
-      - name: Uruchomienie build.lua --container
+      - name: Uruchomienie build.wren --container
         env:
           # Sekret GitHub Actions o nazwie "CONTAINER_TOKEN" (token classic
           # z uprawnieniami do org HackerOS-Linux-System) -- OPCJONALNY.
@@ -210,12 +205,12 @@ jobs:
           # pushu do registry. Patrz build/build-hackeros-container.
           CONTAINER_TOKEN: ${{ secrets.CONTAINER_TOKEN }}
         run: |
-          chmod +x build.lua
-          lua5.5 build.lua --container
+          chmod +x build.wren
+          wren build.wren --container
 
       - name: Naprawa uprawnien po buildzie (sudo hackeros-builder tworzy pliki jako root)
         run: |
-          # POPRAWKA BLEDU: build.lua --container woLa "sudo hackeros-builder
+          # POPRAWKA BLEDU: build.wren --container woLa "sudo hackeros-builder
           # ...", wiec caly katalog roboczy (hackeros-build-work-container/,
           # w tym finalne archiwum .tar) zostaje utworzony jako root:root.
           # Kolejne kroki tego joba dzialaja juz jako zwykly uzytkownik
