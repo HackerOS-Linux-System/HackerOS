@@ -1,21 +1,21 @@
-local iso_path = "./HackerOS-V4.9.iso"
+#!/usr/bin/env wren
+import "os" for Process
 
--- Budujemy polecenie QEMU
-local cmd = string.format(
-    "qemu-system-x86_64 -m 4G -enable-kvm " ..
-    "-device qemu-xhci,id=xhci " ..
-    "-drive file=%s,format=raw,if=none,id=usbdisk " ..
-    "-device usb-storage,bus=xhci.0,drive=usbdisk,bootindex=0 " ..
-    "-snapshot -boot menu=on",
-    iso_path
-)
+var isoPath = "./HackerOS-V5.2.iso"
 
--- Uruchamiamy komendę
-print("Uruchamianie QEMU z obrazem: " .. iso_path)
-local success, exit_type, code = os.execute(cmd)
+// Budujemy polecenie QEMU
+var cmd = "qemu-system-x86_64 -m 4G -enable-kvm " +
+    "-device qemu-xhci,id=xhci " +
+    "-drive file=%(isoPath),format=raw,if=none,id=usbdisk " +
+    "-device usb-storage,bus=xhci.0,drive=usbdisk,bootindex=0 " +
+    "-snapshot -boot menu=on"
 
-if success then
-    print("QEMU zostało zamknięte prawidłowo.")
-else
-    print("Błąd podczas uruchamiania QEMU (kod wyjścia: " .. tostring(code) .. ")")
-end
+// Uruchamiamy komendę
+System.print("Uruchamianie QEMU z obrazem: " + isoPath)
+var code = Process.system(cmd)
+
+if (code == 0) {
+  System.print("QEMU zostało zamknięte prawidłowo.")
+} else {
+  System.print("Błąd podczas uruchamiania QEMU (kod wyjścia: %(code))")
+}
