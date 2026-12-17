@@ -6,14 +6,13 @@
 # Pobiera i uruchamia oficjalny skrypt instalacyjny narzedzi
 # cybersecurity publikowany w repo:
 #   https://github.com/HackerOS-Linux-System/cybersecurity-tools
-#   (plik: scripts/for-editions/install.lua)
+#   (plik: scripts/for-editions/install.wren)
 #
-# Skrypt jest napisany w Lua i wykonywany interpreterem "lua5.5"
-# (pakiet lua5.5 jest juz czescia bazowej listy pakietow - patrz
-# config/package-lists/live.list.chroot - wiec jest obecny w chroot
-# zanim ten hook sie wykona).
+# Skrypt jest napisany w Wren i wykonywany interpreterem "wren" (z latka
+# HackerOS - tools/wren/). Debian nie ma takiej paczki, wiec build.wren
+# kopiuje binarke do config/includes.chroot_after_packages/usr/local/bin/.
 #
-# Ten hook obsluguje PELNA edycje cybersecurity - skrypt install.lua
+# Ten hook obsluguje PELNA edycje cybersecurity - skrypt install.wren
 # jest uruchamiany BEZ zadnej dodatkowej flagi, wiec instaluje pelny
 # zestaw narzedzi przewidziany dla tej edycji.
 #
@@ -34,9 +33,9 @@ set -u
 export DEBIAN_FRONTEND=noninteractive
 
 LOG_FILE="/var/log/hackeros-cybersecurity-tools-unpack.log"
-SCRIPT_URL="https://raw.githubusercontent.com/HackerOS-Linux-System/cybersecurity-tools/main/scripts/for-editions/install.lua"
+SCRIPT_URL="https://raw.githubusercontent.com/HackerOS-Linux-System/cybersecurity-tools/main/scripts/for-editions/install.wren"
 WORK_DIR="$(mktemp -d /tmp/hackeros-cybersecurity-tools.XXXXXX)"
-SCRIPT_PATH="$WORK_DIR/install.lua"
+SCRIPT_PATH="$WORK_DIR/install.wren"
 
 mkdir -p "$(dirname "$LOG_FILE")"
 : > "$LOG_FILE"
@@ -56,21 +55,21 @@ if ! curl -fsSL -A "HackerOS-unpack-cybersecurity-tools-hook/1.0" -o "$SCRIPT_PA
 fi
 
 if [ ! -s "$SCRIPT_PATH" ]; then
-    echo "BLAD: pobrany plik install.lua jest pusty" >&2
+    echo "BLAD: pobrany plik install.wren jest pusty" >&2
     exit 0
 fi
 
-if ! command -v lua5.5 >/dev/null 2>&1; then
-    echo "BLAD: interpreter 'lua5.5' nie jest dostepny w PATH - sprawdz czy pakiet" >&2
-    echo "      lua5.5 jest obecny w package-lists tej edycji." >&2
+if ! command -v wren >/dev/null 2>&1; then
+    echo "BLAD: interpreter 'wren' nie jest dostepny w PATH - build.wren powinien" >&2
+    echo "      skopiowac go do config/includes.chroot_after_packages/usr/local/bin/wren." >&2
     exit 0
 fi
 
-echo "=== Uruchamianie install.lua (pelna edycja cybersecurity, bez flagi) ==="
-if lua5.5 "$SCRIPT_PATH"; then
-    echo "=== install.lua zakonczyl sie powodzeniem ==="
+echo "=== Uruchamianie install.wren (pelna edycja cybersecurity, bez flagi) ==="
+if wren "$SCRIPT_PATH"; then
+    echo "=== install.wren zakonczyl sie powodzeniem ==="
 else
-    echo "BLAD: install.lua zakonczyl sie bledem - sprawdz log powyzej." >&2
+    echo "BLAD: install.wren zakonczyl sie bledem - sprawdz log powyzej." >&2
 fi
 
 exit 0
