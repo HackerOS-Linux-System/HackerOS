@@ -1,8 +1,8 @@
 name: Build HackerOS Blue
 # Osobny workflow budujący WYŁĄCZNIE edycję "blue" (dokładnie to samo, co
 # .github/workflows/build.yml robi dla matrix.edition == "blue" -
-# checkout -> Lua 5.5 ze źródeł -> live-build ze źródeł -> `lua5.5
-# build.lua --blue` -> zmiana nazwy ISO -> sumy kontrolne -> artefakt),
+# checkout -> Wren z tools/wren -> live-build ze źródeł -> `wren
+# build.wren --blue` -> zmiana nazwy ISO -> sumy kontrolne -> artefakt),
 # ale z DODATKOWYM wyborem:
 #
 #   1) skąd ma pochodzić sama binarka blue-environment, którą
@@ -100,11 +100,6 @@ on:
           - hdm
           - lightdm
           - gdm
-env:
-  # Ta sama wersja Lua co w .github/workflows/build.yml (patrz identyczny
-  # komentarz tam) - Lua 5.5 nie ma jeszcze paczki w repozytoriach Ubuntu,
-  # wiec kompilujemy ja recznie.
-  LUA_VERSION: "5.5.0"
 concurrency:
   group: build-blue-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
@@ -151,22 +146,9 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y python3.13 python3.13-venv python3.13-dev
 
-      - name: Budowa i instalacja Lua ${{ env.LUA_VERSION }} ze źródeł
-        run: |
-          curl -fL -o "lua-${LUA_VERSION}.tar.gz" \
-            "https://www.lua.org/ftp/lua-${LUA_VERSION}.tar.gz"
-          tar -xzf "lua-${LUA_VERSION}.tar.gz"
-          cd "lua-${LUA_VERSION}"
-          make linux -j"$(nproc)"
-          sudo make install
-          cd ..
-          # Patrz identyczny komentarz w .github/workflows/build.yml -
-          # tworzymy symlinki lua5.5/luac5.5, bo domyślny "make install"
-          # instaluje binarki bez numeru wersji.
-          sudo ln -sf "$(command -v lua)" /usr/local/bin/lua5.5
-          sudo ln -sf "$(command -v luac)" /usr/local/bin/luac5.5
-          hash -r
-          lua5.5 -v
+      - name: Budowa i instalacja Wren (z łatką HackerOS)
+        # Oficjalny wren-cli nie umie uruchamiać poleceń - patrz tools/wren/.
+        run: bash tools/wren/install-wren.sh
 
       - name: Instalacja live-build (najnowsza wersja ze źródeł Debian Live Team) i narzędzi do tworzenia obrazu ISO
         run: |
@@ -236,7 +218,7 @@ jobs:
         if: inputs.blue_env_source == 'source'
         uses: dtolnay/rust-toolchain@stable
 
-      - name: Uruchomienie build.lua --blue
+      - name: Uruchomienie build.wren --blue
         env:
           BLUE_ENV_SOURCE: ${{ inputs.blue_env_source }}
           BLUE_ENV_VERSION: ${{ inputs.blue_env_version }}
@@ -244,14 +226,14 @@ jobs:
           BLUE_ENV_UI: ${{ inputs.blue_env_ui }}
           BLUE_DEFAULT_DM: ${{ inputs.blue_default_dm }}
         run: |
-          chmod +x build.lua
-          lua5.5 build.lua --blue
+          chmod +x build.wren
+          wren build.wren --blue
 
       - name: Weryfikacja binarki blue-environment i wyboru display managera w drzewie ISO
         run: |
           BIN="config/includes.chroot_after_packages/usr/share/Blue-Environment/blue-environment"
           if [ ! -x "$BIN" ]; then
-            echo "Błąd: $BIN nie istnieje albo nie ma bitu wykonywalnego po build.lua --blue." >&2
+            echo "Błąd: $BIN nie istnieje albo nie ma bitu wykonywalnego po build.wren --blue." >&2
             echo "(Ten plik ląduje jako /usr/share/Blue-Environment/blue-environment w gotowym ISO.)" >&2
             exit 1
           fi
@@ -260,7 +242,7 @@ jobs:
 
           DM_MARKER="config/includes.chroot_after_packages/etc/hackeros/blue-default-dm"
           if [ ! -f "$DM_MARKER" ]; then
-            echo "Błąd: $DM_MARKER nie istnieje po build.lua --blue." >&2
+            echo "Błąd: $DM_MARKER nie istnieje po build.wren --blue." >&2
             exit 1
           fi
           DM_VALUE="$(cat "$DM_MARKER")"
