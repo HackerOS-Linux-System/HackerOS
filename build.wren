@@ -12,7 +12,7 @@ import "io" for File
 var sh = Fn.new {|cmd| Hk.sh(cmd) }
 var say = Fn.new {|text| System.write(text + "\n") }
 var heading = Fn.new {|text| say.call("\n=== " + text + " ===") }
-var capture = Fn.new {|cmd| Hk.rtrim(Process.capture(cmd)) }
+var capture = Fn.new {|cmd| Hk.rtrim(Hk.capture(cmd)) }
 var mkdirp = Fn.new {|path| Hk.sh("mkdir -p " + Hk.quote(path)) }
 var rmrf = Fn.new {|path| Hk.sh("rm -rf " + Hk.quote(path)) }
 var download = Fn.new {|url, dest| Hk.sh("curl -fL -o " + Hk.quote(dest) + " " + Hk.quote(url)) }
@@ -929,7 +929,7 @@ var hwdeBuild = Fn.new {
   if (!Hk.run("command -v cargo >/dev/null 2>&1")) {
     say.call("Ostrzeżenie: nie znaleziono cargo w PATH - bit build --release wymaga Rusta (>= 1.86).")
   }
-  hwdeClone.call(Process.env("HWDE_REF"))
+  hwdeClone.call(Hk.getenv("HWDE_REF"))
   sh.call("cd " + Hk.quote(HWDE_TMP) + " && env PATH=" + Hk.quote(HWDE_TOOLS_BIN) + ":\"$PATH\" bit build --release")
 
   // 4. wynik: ./hwde (README HWDE); na wszelki wypadek szukamy też głębiej
@@ -997,7 +997,7 @@ var hwdePatchSddm = Fn.new {
   var targets = []
   if (Hk.exists(etc + "/sddm.conf")) targets.add(etc + "/sddm.conf")
   if (Hk.isdir(etc + "/sddm.conf.d")) {
-    var found = Process.capture("find " + Hk.quote(etc + "/sddm.conf.d") + " -type f -name '*.conf' 2>/dev/null")
+    var found = Hk.capture("find " + Hk.quote(etc + "/sddm.conf.d") + " -type f -name '*.conf' 2>/dev/null")
     targets.addAll(Hk.lines(found))
   }
   if (targets.count == 0) {
@@ -1116,7 +1116,7 @@ var applyBootSplash = Fn.new {
   }
 
   var findFiles = Fn.new {|name|
-    return Hk.lines(Process.capture("find " + Hk.quote(LB_BOOTLOADERS_DIR) +
+    return Hk.lines(Hk.capture("find " + Hk.quote(LB_BOOTLOADERS_DIR) +
         " -mindepth 2 -type f -name '" + name + "' 2>/dev/null"))
   }
   for (path in findFiles.call("splash.svg")) {
