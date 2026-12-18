@@ -6,16 +6,16 @@ import "random" for Random
 var REPO = "HackerOS-Linux-System/HackerOS"
 var API_BASE = "https://api.github.com/repos/" + REPO
 var WORKDIR = Hk.env("HOME", "/tmp") + "/.cache/hackeros-test"
-var STATE = { "token": Process.env("GITHUB_TOKEN") }
+var STATE = { "token": Hk.getenv("GITHUB_TOKEN") }
 var RANDOM = Random.new()
 
 // ── pomocnicze ──
-var capture = Fn.new {|cmd| Process.capture(cmd + " 2>&1") }
+var capture = Fn.new {|cmd| Hk.capture(cmd + " 2>&1") }
 var run = Fn.new {|cmd| Hk.run(cmd) }
 var hasCmd = Fn.new {|cmd| Hk.trim(capture.call("command -v " + cmd)) != "" }
 var ask = Fn.new {|prompt|
   System.write(prompt)
-  return Process.readLine() || ""
+  return Hk.readLine() || ""
 }
 var askYesNo = Fn.new {|prompt, defaultNo|
   var ans = Hk.lower(ask.call(prompt + (defaultNo ? " [t/N]: " : " [T/n]: ")))
@@ -175,7 +175,7 @@ var humanSize = Fn.new {|bytes|
 var pickNumber = Fn.new {|list, prompt|
   while (true) {
     System.write(prompt)
-    var ans = Process.readLine()
+    var ans = Hk.readLine()
     if (ans == null) die.call("Brak danych na wejściu.")
     var n = Num.fromString(Hk.trim(ans))
     if (n != null && n.isInteger && n >= 1 && n <= list.count) return list[n - 1]
@@ -199,7 +199,7 @@ var chooseArtifact = Fn.new {|matches|
 
 // ── pobieranie ──
 var containerName = Fn.new {|prefix|
-  return "%(prefix)-%(Hk.trim(Process.capture("date +\%s")))-%(RANDOM.int(1000, 10000))"
+  return "%(prefix)-%(Hk.trim(Hk.capture("date +\%s")))-%(RANDOM.int(1000, 10000))"
 }
 var removeContainer = Fn.new {|name|
   info.call("Usuwam kontener podman: " + name)
