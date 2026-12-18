@@ -27,7 +27,7 @@ var latestAsset = Fn.new {|repo, asset|
   var api = "https://api.github.com/repos/" + repo + "/releases/latest"
   var cmd = "curl -fsS " + auth + Hk.quote(api) + " | jq -r " +
       Hk.quote(".assets[]? | select(.name == \"" + asset + "\") | .browser_download_url")
-  var url = Process.capture(cmd).split("\n")[0]
+  var url = Hk.capture(cmd).split("\n")[0]
   if (url == "" || url == "null") {
     Hk.die("Błąd: nie udało się znaleźć assetu '" + asset + "' w najnowszym releasie " + repo +
            " (zapytanie do " + api + ")\n")
