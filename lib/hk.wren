@@ -1,14 +1,62 @@
 import "os" for Process
-import "io" for File
+import "io" for File, Stdin, Stdout, Stderr
 
+// Wymaga zwyklego wren-console (patrz tools/wren/install-wren.sh) - bez zadnych lat.
+// Process.exec nie daje powloki, stdin ani kodu 128+sygnal, wiec robi to ta klasa.
 class Hk {
-  static run(cmd) { Process.system(cmd) == 0 }
-  static err(text) { Process.eprint(text) }
-  static die(text) {
-    Process.eprint(text)
-    Process.exit(1)
+  // powloka dostaje stdin wrena (/proc/<pid>/fd/0), bo exec() zamyka dziecku stdin;
+  // libuv zwraca 0 gdy dziecko zginelo od sygnalu, wiec dodatkowa powloka daje 128+n
+  static shell_(cmd) {
+    return "if (: </proc/%(Process.pid)/fd/0) 2>/dev/null; then exec </proc/%(Process.pid)/fd/0; fi\n" + cmd
   }
-  static env(name, fallback) { Process.env(name) == null ? fallback : Process.env(name) }
+  // odpowiednik os.execute: zwraca kod wyjscia
+  static system(cmd) {
+    Stdout.flush()
+    // zewnetrzna powloka przezyje sygnal wewnetrznej i zamieni go w 128+n
+    return Process.exec("/bin/sh", ["-c", "/bin/sh -c \"$1\"\nexit $?", "sh", shell_(cmd)])
+  }
+  // odpowiednik io.popen(cmd):read("*a")
+  static capture(cmd) {
+    var dir = "/tmp/.hk-cap-%(Process.pid)"
+    if (system("mkdir -m 700 " + quote(dir)) != 0) die("Błąd: nie można utworzyć katalogu tymczasowego " + dir + "\n")
+    system("(\n" + cmd + "\n) > " + quote(dir + "/out"))
+    var out = File.exists(dir + "/out") ? File.read(dir + "/out") : ""
+    system("rm -rf " + quote(dir))
+    return out
+  }
+  // odpowiednik os.getenv: String albo null
+  static getenv(name) {
+    var out = capture("if [ \"${%(name)+x}\" ]; then printf 'x\%s' \"$%(name)\"; fi")
+    return out == "" ? null : slice(out, 1, out.bytes.count)
+  }
+  static exit(code) {
+    Stdout.flush()
+    Process.exit(code)
+  }
+  static eprint(text) {
+    Stdout.flush()
+    Stderr.write(text)
+  }
+  // odpowiednik io.read("*l"): String albo null (EOF)
+  static readLine() {
+    Stdout.flush()
+    var fiber = Fiber.new { Stdin.readLine() }
+    var line = fiber.try()
+    return fiber.error == null ? line : null
+  }
+  // wypisuje bez nowej linii i od razu pokazuje (pytania do uzytkownika)
+  static prompt(text) {
+    System.write(text)
+    Stdout.flush()
+  }
+
+  static run(cmd) { system(cmd) == 0 }
+  static err(text) { eprint(text) }
+  static die(text) {
+    eprint(text)
+    exit(1)
+  }
+  static env(name, fallback) { getenv(name) == null ? fallback : getenv(name) }
 
   static quote(s) { "'" + s.toString.replace("'", "'\\''") + "'" }
 
@@ -84,6 +132,7 @@ class Hk {
 
   // zapis; false gdy nie mozna
   static write(path, content) {
+    if (!File.exists(path)) system(": > " + quote(path))
     var fiber = Fiber.new {
       File.create(path) {|f| f.writeBytes(content) }
     }
