@@ -9,7 +9,7 @@ var logWarn = Fn.new {|m| System.print("\x1b[1;33m[OSTRZEŻENIE] " + reset + m) 
 var logError = Fn.new {|m| System.print("\x1b[0;31m[BŁĄD] " + reset + m) }
 
 var quiet = Fn.new {|cmd| Hk.run(cmd + " > /dev/null 2>&1") }
-var tmpname = Fn.new { Hk.rtrim(Process.capture("mktemp /tmp/lua_XXXXXX")) }
+var tmpname = Fn.new { Hk.rtrim(Hk.capture("mktemp /tmp/lua_XXXXXX")) }
 var line = "-" * 50
 
 // Kolory ANSI do formatowania wyjścia
@@ -24,7 +24,7 @@ var line = "-" * 50
 var isoPath = Process.arguments.count > 0 ? Process.arguments[0] : ""
 if (isoPath == "") {
   System.write("Podaj ścieżkę do pliku ISO: ")
-  isoPath = Process.readLine() || ""
+  isoPath = Hk.readLine() || ""
 }
 
 // Rozwinięcie tyldy (~) do katalogu domowego
@@ -52,7 +52,7 @@ for (tool in ["xorriso", "unsquashfs"]) {
 // 2. Listowanie zawartości ISO
 // 3. Pobieranie spisu plików wewnątrz ISO za pomocą xorriso (bez konieczności montowania rootem)
 logInfo.call("Odczytywanie struktury plików wewnątrz ISO...")
-var rawFiles = Process.capture("xorriso -osirrax on -indev " + Hk.q(isoPath) + " -find / -type f 2>/dev/null")
+var rawFiles = Hk.capture("xorriso -osirrax on -indev " + Hk.q(isoPath) + " -find / -type f 2>/dev/null")
 if (rawFiles == "") {
   logError.call("Nie udało się odczytać zawartości pliku ISO przez xorriso.")
   Process.exit(1)
@@ -162,7 +162,7 @@ if (errors == 0) {
 if (quiet.call("command -v qemu-system-x86_64")) {
   System.print(line)
   System.write("Czy chcesz uruchomić testowy rozruch ISO w QEMU? (t/N): ")
-  var ans = Process.readLine() || ""
+  var ans = Hk.readLine() || ""
   if (["t", "T", "y", "Y"].contains(ans)) {
     logInfo.call("Uruchamianie QEMU...")
     var iso = Hk.q(isoPath)
