@@ -1,7 +1,7 @@
 #!/usr/bin/env wren
-import "os" for Process
+import "../lib/hk" for Hk
 
-var home = Process.env("HOME")
+var home = Hk.getenv("HOME")
 
 var command = "podman run --rm -it \\\n" +
   "  --name debian-workspace \\\n" +
@@ -11,4 +11,4 @@ var command = "podman run --rm -it \\\n" +
   "  docker.io/library/debian:testing \\\n" +
   "  bash\n"
 
-Process.system(command)
+Hk.system(command)
