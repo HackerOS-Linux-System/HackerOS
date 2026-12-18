@@ -1,5 +1,5 @@
 #!/usr/bin/env wren
-import "os" for Process
+import "../lib/hk" for Hk
 
 var isoPath = "./HackerOS-V5.2.iso"
 
@@ -12,7 +12,7 @@ var cmd = "qemu-system-x86_64 -m 4G -enable-kvm " +
 
 // Uruchamiamy komendę
 System.print("Uruchamianie QEMU z obrazem: " + isoPath)
-var code = Process.system(cmd)
+var code = Hk.system(cmd)
 
 if (code == 0) {
   System.print("QEMU zostało zamknięte prawidłowo.")
