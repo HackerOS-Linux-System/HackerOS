@@ -66,7 +66,7 @@ var patchBinaryScript = Fn.new {
 
   // Zapis do systemowego pliku wymaga roota - piszemy do pliku tymczasowego,
   // a potem podmieniamy go przez sudo cp.
-  var tmp = Hk.rtrim(Process.capture("mktemp /tmp/lua_XXXXXX"))
+  var tmp = Hk.rtrim(Hk.capture("mktemp /tmp/lua_XXXXXX"))
   Hk.write(tmp, patched)
   sh.call("sudo cp " + Hk.quote(tmp) + " " + Hk.quote(BINARY_FILE))
   Hk.run("rm -f " + Hk.quote(tmp))
