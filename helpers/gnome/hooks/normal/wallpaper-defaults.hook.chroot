@@ -1,0 +1,48 @@
+#!/bin/bash
+# Domyślna tapeta HackerOS (futurePrototype) dla edycji GNOME.
+#
+# Tapeta leży w /usr/share/wallpapers/contents/images/*.svg (źródło:
+# config/includes.chroot_after_packages/usr/share/wallpapers), a plik
+# /usr/share/wallpapers/gnome-background.xml wybiera właściwy rozmiar
+# do rozdzielczości ekranu.
+#
+# Plik override tworzymy TUTAJ (a nie dorzucamy statycznie do includes),
+# żeby nie zależeć od kolejności "includes.chroot_after_packages" względem
+# hooków - po zapisie od razu kompilujemy schematy, więc zawsze działa.
+set -e
+
+SCHEMA_DIR="/usr/share/glib-2.0/schemas"
+BG_XML="file:///usr/share/wallpapers/gnome-background.xml"
+
+if [ ! -d "$SCHEMA_DIR" ]; then
+    echo "wallpaper-defaults: brak $SCHEMA_DIR (GNOME nie jest zainstalowany) - pomijam"
+    exit 0
+fi
+
+cat > "$SCHEMA_DIR/90_hackeros-wallpaper.gschema.override" <<OVERRIDE
+[org.gnome.desktop.background]
+picture-uri='$BG_XML'
+picture-uri-dark='$BG_XML'
+picture-options='zoom'
+primary-color='#000000'
+secondary-color='#000000'
+
+[org.gnome.desktop.screensaver]
+picture-uri='$BG_XML'
+picture-options='zoom'
+primary-color='#000000'
+secondary-color='#000000'
+OVERRIDE
+
+if command -v glib-compile-schemas >/dev/null 2>&1; then
+    # --strict: błąd w override ma przerwać build, a nie zostać po cichu
+    # zignorowany (wtedy GNOME wróciłby do tapety z desktop-base).
+    glib-compile-schemas --strict "$SCHEMA_DIR"
+else
+    echo "wallpaper-defaults: brak glib-compile-schemas - schematy skompilują się przy instalacji pakietów"
+fi
+
+# Cache loaderów gdk-pixbuf, żeby SVG (librsvg2-common) działały jako tapeta.
+if command -v gdk-pixbuf-query-loaders >/dev/null 2>&1; then
+    gdk-pixbuf-query-loaders --update-cache 2>/dev/null || true
+fi
