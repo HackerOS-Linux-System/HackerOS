@@ -15,9 +15,10 @@
 // (step_container_pre_build) PRZED uruchomieniem tego skryptu -- ten plik
 // odpowiada WYŁĄCZNIE za samo wywołanie hackeros-buildera.
 // =====================================================================
-import "../lib/hk" for Hk
+import "std/shell" for Shell
+import "std/hackeros" for HackerOS
 
-Hk.shA(Hk.forkyLink, true)
+Shell.shA(HackerOS.forkyLink, true)
 
 // =====================================================================
 // KROK 1: ZABEZPIECZENIE NA WYPADEK "forky" (Debian testing)
@@ -40,12 +41,12 @@ Hk.shA(Hk.forkyLink, true)
 // string jest w pełni poprawną wartością (config.hk wymaga OBECNOŚCI
 // klucza "-> token =>", nie tego, żeby miał niepustą wartość).
 var CONFIG_HK = "config/config.hk"
-var token = Hk.env("CONTAINER_TOKEN", "")
+var token = Shell.env("CONTAINER_TOKEN", "")
 
-if (Hk.exists(CONFIG_HK)) {
-  Hk.setToken(CONFIG_HK, token)
+if (Shell.exists(CONFIG_HK)) {
+  HackerOS.setToken(CONFIG_HK, token)
 } else {
-  Hk.die("Blad: nie znaleziono " + CONFIG_HK + " - oczekiwano ze build.wren " +
+  Shell.die("Blad: nie znaleziono " + CONFIG_HK + " - oczekiwano ze build.wren " +
          "(step_container_pre_build -> copy_helper_dir(\"helpers/container\", false)) " +
          "juz go tam skopiowal z helpers/container/config.hk. Przerywam.\n")
 }
@@ -55,8 +56,8 @@ if (Hk.exists(CONFIG_HK)) {
 // =====================================================================
 var WORKDIR = "hackeros-build-work-container"
 
-if (!Hk.hasBuilder) {
-  Hk.die("Blad: polecenie 'hackeros-builder' nie jest dostepne w PATH.\n" +
+if (!HackerOS.hasBuilder) {
+  Shell.die("Blad: polecenie 'hackeros-builder' nie jest dostepne w PATH.\n" +
          "Ta edycja wymaga zainstalowania hackeros-builder w kroku CI PRZED " +
          "uruchomieniem build.wren --container. Zobacz .github/workflows/build-container.yml.\n")
 }
@@ -71,7 +72,7 @@ if (token == "") {
   localOnlyFlag = "--local-only "
 }
 
-Hk.shA("sudo hackeros-builder --project " + Hk.quote(".") + " --workdir " + Hk.quote(WORKDIR) +
+Shell.shA("sudo hackeros-builder --project " + Shell.quote(".") + " --workdir " + Shell.quote(WORKDIR) +
        " build container " + localOnlyFlag)
 
 
