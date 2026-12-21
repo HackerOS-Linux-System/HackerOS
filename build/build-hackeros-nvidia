@@ -11,10 +11,11 @@
 
 // Debootstrap nie zna jeszcze "forky" jako takiego - podpinamy go pod skrypt "sid"
 
-import "../lib/hk" for Hk
+import "std/shell" for Shell
+import "std/hackeros" for HackerOS
 
 // Czyścimy poprzednie buildy
 // Konfiguracja live-build z firmware i repo non-free-firmware
 // Budowa obrazu
-Hk.sh(Hk.forkyLink)
-Hk.lbBuild()
+Shell.sh(HackerOS.forkyLink)
+HackerOS.lbBuild()
