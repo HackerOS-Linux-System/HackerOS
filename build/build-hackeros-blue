@@ -6,30 +6,31 @@
 // nazwie. To samo API co poprawiony hook heroic-games-launcher; jesli
 // host przekazal GITHUB_TOKEN do srodowiska, korzystamy z niego (wyzszy
 // limit zapytan), ale dzialamy poprawnie rowniez bez niego.
-import "../lib/hk" for Hk
+import "std/shell" for Shell
+import "std/hackeros" for HackerOS
 import "os" for Process
 
 var download = Fn.new {|url, dest, allowFail|
 
-  Hk.sh("wget -q --show-progress -O " + Hk.quote(dest) + " " + Hk.quote(url), allowFail)
+  Shell.sh("wget -q --show-progress -O " + Shell.quote(dest) + " " + Shell.quote(url), allowFail)
 }
 var heading = Fn.new {|text|
   var bar = "========================================================"
   System.write("\n" + bar + "\n  " + text + "\n" + bar + "\n")
 }
 var writeFile = Fn.new {|path, content|
-  if (!Hk.write(path, content)) Hk.die("Błąd: nie można zapisać: " + path + "\n")
+  if (!Shell.write(path, content)) Shell.die("Błąd: nie można zapisać: " + path + "\n")
 }
 var latestAsset = Fn.new {|repo, asset|
   var auth = ""
-  var token = Hk.env("GITHUB_TOKEN", "")
-  if (token != "") auth = "-H " + Hk.quote("Authorization: Bearer " + token) + " "
+  var token = Shell.env("GITHUB_TOKEN", "")
+  if (token != "") auth = "-H " + Shell.quote("Authorization: Bearer " + token) + " "
   var api = "https://api.github.com/repos/" + repo + "/releases/latest"
-  var cmd = "curl -fsS " + auth + Hk.quote(api) + " | jq -r " +
-      Hk.quote(".assets[]? | select(.name == \"" + asset + "\") | .browser_download_url")
-  var url = Hk.capture(cmd).split("\n")[0]
+  var cmd = "curl -fsS " + auth + Shell.quote(api) + " | jq -r " +
+      Shell.quote(".assets[]? | select(.name == \"" + asset + "\") | .browser_download_url")
+  var url = Shell.capture(cmd).split("\n")[0]
   if (url == "" || url == "null") {
-    Hk.die("Błąd: nie udało się znaleźć assetu '" + asset + "' w najnowszym releasie " + repo +
+    Shell.die("Błąd: nie udało się znaleźć assetu '" + asset + "' w najnowszym releasie " + repo +
            " (zapytanie do " + api + ")\n")
   }
   return url
@@ -45,9 +46,9 @@ var latestAsset = Fn.new {|repo, asset|
 //                       przypięte zachowanie tego skryptu)
 //   BLUE_ENV_REF     = gałąź/tag/commit do zbudowania, gdy BLUE_ENV_SOURCE=source
 //                       (domyślnie "main")
-var SOURCE = Hk.lower(Hk.env("BLUE_ENV_SOURCE", "release"))
-var VERSION = Hk.env("BLUE_ENV_VERSION", "v0.8")
-var REF = Hk.env("BLUE_ENV_REF", "main")
+var SOURCE = Shell.lower(Shell.env("BLUE_ENV_SOURCE", "release"))
+var VERSION = Shell.env("BLUE_ENV_VERSION", "v0.8")
+var REF = Shell.env("BLUE_ENV_REF", "main")
 var REPO = "HackerOS-Linux-System/Blue-Environment"
 
 // Domyślny display manager edycji Blue. Obsługiwane wartości:
@@ -64,9 +65,9 @@ var REPO = "HackerOS-Linux-System/Blue-Environment"
 // włączą jako faktyczny display-manager przy starcie systemu (plik-znacznik
 // /etc/hackeros/blue-default-dm, odczytywany przez wszystkie hooki).
 var SUPPORTED_DMS = ["sddm", "hdm", "lightdm", "gdm"]
-var DM = Hk.lower(Hk.env("BLUE_DEFAULT_DM", "sddm"))
+var DM = Shell.lower(Shell.env("BLUE_DEFAULT_DM", "sddm"))
 if (!SUPPORTED_DMS.contains(DM)) {
-  Hk.die("Błąd: nieznana wartość BLUE_DEFAULT_DM: '" + DM + "' (oczekiwano: " + SUPPORTED_DMS.join(", ") + ")\n")
+  Shell.die("Błąd: nieznana wartość BLUE_DEFAULT_DM: '" + DM + "' (oczekiwano: " + SUPPORTED_DMS.join(", ") + ")\n")
 }
 
 // Wariant interfejsu (UI) powłoki Blue Environment budowanej ze źródeł:
@@ -75,12 +76,12 @@ if (!SUPPORTED_DMS.contains(DM)) {
 //   "tv"      - interfejs dla telewizorów (src/tv w repo Blue-Environment).
 // Dotyczy WYŁĄCZNIE BLUE_ENV_SOURCE=source - gotowa binarka z GitHub
 // Releases jest zawsze budowana z domyślnym UI.
-var UI = Hk.lower(Hk.env("BLUE_ENV_UI", "default"))
+var UI = Shell.lower(Shell.env("BLUE_ENV_UI", "default"))
 if (UI != "default" && UI != "phones" && UI != "tv") {
-  Hk.die("Błąd: nieznana wartość BLUE_ENV_UI: '" + UI + "' (oczekiwano: default, phones albo tv)\n")
+  Shell.die("Błąd: nieznana wartość BLUE_ENV_UI: '" + UI + "' (oczekiwano: default, phones albo tv)\n")
 }
 if (UI != "default" && SOURCE != "source") {
-  Hk.die("Błąd: BLUE_ENV_UI=" + UI + " wymaga BLUE_ENV_SOURCE=source " +
+  Shell.die("Błąd: BLUE_ENV_UI=" + UI + " wymaga BLUE_ENV_SOURCE=source " +
          "(gotowe binarki z GitHub Releases mają zawsze domyślny interfejs komputerowy).\n")
 }
 
@@ -109,14 +110,14 @@ var TOOLS_BASE = "https://raw.githubusercontent.com/HackerOS-Linux-System/Blue-E
 //------------------------------------------------------------------------
 // 2. Tworzymy potrzebne katalogi
 //------------------------------------------------------------------------
-Hk.sh("mkdir -p config")
-Hk.sh("cp -r helpers/blue/. config/")
-Hk.sh("mkdir -p " + Hk.quote(BLUE_DIR))
-Hk.sh("mkdir -p " + Hk.quote(WALLPAPER_DIR))
-Hk.sh("mkdir -p " + Hk.quote(BIN_DIR))
+Shell.sh("mkdir -p config")
+Shell.sh("cp -r helpers/blue/. config/")
+Shell.sh("mkdir -p " + Shell.quote(BLUE_DIR))
+Shell.sh("mkdir -p " + Shell.quote(WALLPAPER_DIR))
+Shell.sh("mkdir -p " + Shell.quote(BIN_DIR))
 
 var markerDir = "config/includes.chroot_after_packages/etc/hackeros"
-Hk.sh("mkdir -p " + Hk.quote(markerDir))
+Shell.sh("mkdir -p " + Shell.quote(markerDir))
 writeFile.call(markerDir + "/blue-default-dm", DM + "\n")
 heading.call("Domyślny display manager edycji Blue: " + DM)
 
@@ -146,7 +147,7 @@ var DM_PACKAGES = {
 }
 var pkgs = DM_PACKAGES[DM]
 if (pkgs != null) {
-  Hk.sh("mkdir -p config/package-lists")
+  Shell.sh("mkdir -p config/package-lists")
   writeFile.call("config/package-lists/blue-display-manager.list.chroot",
       "# Wygenerowane przez build/build-hackeros-blue (BLUE_DEFAULT_DM=" + DM + ")\n" + pkgs.join("\n") + "\n")
   heading.call("Dodatkowe pakiety display managera (" + DM + "): " + pkgs.join(" "))
@@ -155,7 +156,7 @@ if (pkgs != null) {
 var buildFromSource = Fn.new {|dest|
   heading.call("Budowanie blue-environment ze źródeł (ref: " + REF + ")")
   var src = "/tmp/blue-environment-src"
-  Hk.sh("rm -rf " + Hk.quote(src))
+  Shell.sh("rm -rf " + Shell.quote(src))
   //------------------------------------------------------------------------
   // FUNKCJE: pozyskanie binarki blue-environment (source vs release)
   //------------------------------------------------------------------------
@@ -169,15 +170,15 @@ var buildFromSource = Fn.new {|dest|
   // "--no-checkout" + "git fetch"/"git checkout FETCH_HEAD" zamiast
   // "git clone --branch", żeby BLUE_ENV_REF mogło być zarówno gałęzią,
   // tagiem, jak i "gołym" (surowym) SHA commita.
-  Hk.sh("git clone --no-checkout https://github.com/" + REPO + ".git " + Hk.quote(src))
-  Hk.sh("cd " + Hk.quote(src) + " && git fetch --depth 1 origin " + Hk.quote(REF) + " && git checkout FETCH_HEAD")
+  Shell.sh("git clone --no-checkout https://github.com/" + REPO + ".git " + Shell.quote(src))
+  Shell.sh("cd " + Shell.quote(src) + " && git fetch --depth 1 origin " + Shell.quote(REF) + " && git checkout FETCH_HEAD")
   if (UI != "default") {
-    Hk.sh("test -d " + Hk.quote(src + "/src/" + UI) + " || (echo 'Błąd: ref " + REF +
+    Shell.sh("test -d " + Shell.quote(src + "/src/" + UI) + " || (echo 'Błąd: ref " + REF +
           " repozytorium Blue-Environment nie zawiera katalogu src/" + UI + " (interfejs " + UI +
           " nie jest w nim dostępny).' >&2 && exit 1)")
     heading.call("Wariant interfejsu Blue Environment: " + UI)
   }
-  Hk.sh("cd " + Hk.quote(src) + " && npm install")
+  Shell.sh("cd " + Shell.quote(src) + " && npm install")
   // Wariant UI (default/phones/tv): dla phones/tv sprawdzamy, czy wskazany
   // ref repo Blue-Environment w ogóle zawiera odpowiedni katalog z kodem
   // (src/phones, src/tv) - starsze commity go nie mają, a bez tej kontroli
@@ -189,17 +190,17 @@ var buildFromSource = Fn.new {|dest|
   // VITE_BLUE_UI wybiera, którą powłokę (src/main.ts -> default, src/phones,
   // src/tv) Vite wkompiluje do frontendu - patrz vite.config.ts w repo
   // Blue-Environment. "default" jest tym samym, co brak zmiennej.
-  Hk.sh("mkdir -p " + Hk.quote(src + "/src-tauri/icons"))
-  Hk.sh("cp " + Hk.quote(src + "/images/icon.png") + " " + Hk.quote(src + "/src-tauri/icons/icon.png"), true)
-  Hk.sh("cd " + Hk.quote(src) + " && VITE_BLUE_UI=" + Hk.quote(UI) + " npm run build:tauri")
+  Shell.sh("mkdir -p " + Shell.quote(src + "/src-tauri/icons"))
+  Shell.sh("cp " + Shell.quote(src + "/images/icon.png") + " " + Shell.quote(src + "/src-tauri/icons/icon.png"), true)
+  Shell.sh("cd " + Shell.quote(src) + " && VITE_BLUE_UI=" + Shell.quote(UI) + " npm run build:tauri")
   // Binarka ląduje w target/ w KORZENIU workspace'a (src-tauri jest
   // członkiem głównego Cargo.toml [workspace]), NIE w src-tauri/target -
   // patrz analogiczny komentarz w .github/workflows/build.yml repo
   // Blue-Environment.
   var bin = src + "/target/release/blue-environment"
-  Hk.sh("test -f " + Hk.quote(bin) + " || (echo 'Błąd: nie znaleziono " + bin +
+  Shell.sh("test -f " + Shell.quote(bin) + " || (echo 'Błąd: nie znaleziono " + bin +
         " po npm run build:tauri' >&2 && exit 1)")
-  Hk.sh("cp " + Hk.quote(bin) + " " + Hk.quote(dest))
+  Shell.sh("cp " + Shell.quote(bin) + " " + Shell.quote(dest))
 }
 
 var envDest = BLUE_DIR + "/blue-environment"
@@ -211,9 +212,9 @@ if (SOURCE == "source") {
   heading.call("Pobieranie blue-environment z GitHub Releases (" + VERSION + ")")
   download.call(url, envDest, false)
 } else {
-  Hk.die("Błąd: nieznana wartość BLUE_ENV_SOURCE: '" + SOURCE + "' (oczekiwano 'source' albo 'release')\n")
+  Shell.die("Błąd: nieznana wartość BLUE_ENV_SOURCE: '" + SOURCE + "' (oczekiwano 'source' albo 'release')\n")
 }
-Hk.sh("chmod a+x " + Hk.quote(envDest))
+Shell.sh("chmod a+x " + Shell.quote(envDest))
 
 // Pobiera gotową binarkę blue-environment z GitHub Releases i zapisuje ją
 // do "dest". BLUE_ENV_VERSION == "latest" pyta GitHub API o najnowszy
@@ -235,13 +236,13 @@ download.call(WALLPAPER_URL, WALLPAPER_DIR + "/default.png", true)
 
 var compDest = BIN_DIR + "/hackeros-comp"
 download.call(COMP_URL, compDest, false)
-Hk.sh("chmod a+x " + Hk.quote(compDest))
+Shell.sh("chmod a+x " + Shell.quote(compDest))
 
 heading.call("Pobieranie blue i blue-dev do /usr/bin")
 for (name in ["blue", "blue-dev"]) {
   var dest = BIN_DIR + "/" + name
   download.call(TOOLS_BASE + "/" + name, dest, false)
-  Hk.sh("chmod a+x " + Hk.quote(dest))
+  Shell.sh("chmod a+x " + Shell.quote(dest))
 }
 
 //------------------------------------------------------------------------
@@ -297,16 +298,16 @@ if (DM == "hdm") {
     // Czyścimy poprzednie buildy
     // Konfiguracja live-build z firmware i repo non-free-firmware
     // Budowa obrazu
-    Hk.sh("chmod a+x " + Hk.quote(dest))
+    Shell.sh("chmod a+x " + Shell.quote(dest))
   }
 }
 
 for (entry in DM_FILES) {
   if (entry[0] != DM) {
     heading.call("Wybrano " + DM + " - usuwam pliki " + entry[0] + " z drzewa ISO")
-    for (path in entry[1]) Hk.sh("rm -rf " + Hk.quote(path))
+    for (path in entry[1]) Shell.sh("rm -rf " + Shell.quote(path))
   }
 }
 
-Hk.sh(Hk.forkyLink)
-Hk.lbBuild()
+Shell.sh(HackerOS.forkyLink)
+HackerOS.lbBuild()
