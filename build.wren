@@ -1,5 +1,6 @@
 #!/usr/bin/env wren
-import "./lib/hk" for Hk
+import "std/shell" for Shell
+import "std/hk" for Hk, HkError
 import "os" for Process
 import "io" for File
 
@@ -9,24 +10,24 @@ import "io" for File
 
 // Wykonuje polecenie powłoki. Przerywa działanie skryptu w razie błędu,
 // chyba że allow_fail == true (wtedy zwraca false i tylko ostrzega).
-var sh = Fn.new {|cmd| Hk.sh(cmd) }
+var sh = Fn.new {|cmd| Shell.sh(cmd) }
 var say = Fn.new {|text| System.write(text + "\n") }
 var heading = Fn.new {|text| say.call("\n=== " + text + " ===") }
-var capture = Fn.new {|cmd| Hk.rtrim(Hk.capture(cmd)) }
-var mkdirp = Fn.new {|path| Hk.sh("mkdir -p " + Hk.quote(path)) }
-var rmrf = Fn.new {|path| Hk.sh("rm -rf " + Hk.quote(path)) }
-var download = Fn.new {|url, dest| Hk.sh("curl -fL -o " + Hk.quote(dest) + " " + Hk.quote(url)) }
-var chmodx = Fn.new {|path| Hk.sh("chmod +x " + Hk.quote(path)) }
+var capture = Fn.new {|cmd| Shell.rtrim(Shell.capture(cmd)) }
+var mkdirp = Fn.new {|path| Shell.sh("mkdir -p " + Shell.quote(path)) }
+var rmrf = Fn.new {|path| Shell.sh("rm -rf " + Shell.quote(path)) }
+var download = Fn.new {|url, dest| Shell.sh("curl -fL -o " + Shell.quote(dest) + " " + Shell.quote(url)) }
+var chmodx = Fn.new {|path| Shell.sh("chmod +x " + Shell.quote(path)) }
 var chmodxIfExists = Fn.new {|path|
-  if (Hk.exists(path)) {
+  if (Shell.exists(path)) {
     chmodx.call(path)
   } else {
-    Hk.err("Ostrzeżenie: plik nie istnieje, pomijam chmod: " + path + "\n")
+    Shell.err("Ostrzeżenie: plik nie istnieje, pomijam chmod: " + path + "\n")
   }
 }
 var clone = Fn.new {|url, dest|
   rmrf.call(dest)
-  sh.call("git clone --depth 1 " + Hk.quote(url) + " " + Hk.quote(dest))
+  sh.call("git clone --depth 1 " + Shell.quote(url) + " " + Shell.quote(dest))
 }
 
 // ── manifest wersji (packages/manifest.hk) ──
@@ -47,32 +48,27 @@ var clone = Fn.new {|url, dest|
 // pliku (packages/manifest.hk), bez dotykania build.wren.
 var MANIFEST_PATH = "packages/manifest.hk"
 
+// Parsowanie robi parser .hk z biblioteki standardowej (std/hk) - ten sam, co czyta
+// config.hk i packages.hk w reszcie systemu, z numerami linii w komunikatach błędów.
 var parseManifest = Fn.new {|path|
-  var content = Hk.read(path)
-  if (content == null) Hk.die("Błąd: nie znaleziono pliku manifestu wersji: " + path + "\n")
+  var content = Shell.read(path)
+  if (content == null) Shell.die("Błąd: nie znaleziono pliku manifestu wersji: " + path + "\n")
+  var parsing = Fiber.new { Hk.parse(content) }
+  var cfg = parsing.try()
+  if (parsing.error != null) {
+    var e = parsing.error
+    Shell.die("Błąd: " + path + ": " + (e is HkError ? e.render(content) : e.toString) + "\n")
+  }
   var tools = {}
-  var inTools = false
-  for (raw in Hk.lines(content)) {
-    var line = Hk.trim(raw)
-    if (line.startsWith("[") && line.endsWith("]")) {
-      var name = line.trim("[]")
-      if (name != "" && !name.contains(" ") && !name.contains("[") && !name.contains("]")) {
-        inTools = name == "tools"
-        continue
+  if (cfg.has("tools")) {
+    // wersje to zwykle "vX.Y" (tekst), ale ".toString" toleruje też gołe liczby
+    for (name in cfg.keys("tools")) {
+      var value = cfg.get(["tools", name])
+      if (value is Map || value is List) {
+        Shell.die("Błąd: " + path + ": wpis '" + name + "' w [tools] musi mieć postać '-> nazwa => wersja'\n")
       }
+      tools[name] = value.toString
     }
-    if (!inTools || !line.startsWith("->")) continue
-    var rest = Hk.trim(Hk.slice(line, 2, line.bytes.count))
-    var arrow = rest.indexOf("=>")
-    if (arrow < 0) continue
-    var name = Hk.trim(Hk.slice(rest, 0, arrow))
-    var ver = Hk.trim(Hk.slice(rest, arrow + 2, rest.bytes.count))
-    if (name.startsWith("\"") && name.endsWith("\"") && name.count > 2) {
-      name = name.trim("\"")
-    } else if (name.contains(" ")) {
-      continue
-    }
-    if (name != "" && ver != "" && !ver.contains(" ") && !ver.contains("\t")) tools[name] = ver
   }
   return tools
 }
@@ -126,13 +122,13 @@ var validateManifest = Fn.new {
   var failed = false
   for (name in KNOWN_MANIFEST_ENTRIES) {
     if (!MANIFEST_TOOLS.containsKey(name)) {
-      Hk.err("Błąd: build.wren oczekuje wpisu \"" + name + "\" w sekcji [tools] pliku " + MANIFEST_PATH + "\n")
+      Shell.err("Błąd: build.wren oczekuje wpisu \"" + name + "\" w sekcji [tools] pliku " + MANIFEST_PATH + "\n")
       failed = true
     }
   }
   for (name in MANIFEST_TOOLS.keys) {
     if (!KNOWN_MANIFEST_ENTRIES.contains(name)) {
-      Hk.err("Błąd: wpis \"" + name + "\" z " + MANIFEST_PATH + " nie jest obsługiwany przez build.wren " +
+      Shell.err("Błąd: wpis \"" + name + "\" z " + MANIFEST_PATH + " nie jest obsługiwany przez build.wren " +
              "(dodaj jego obsługę i wpis w KNOWN_MANIFEST_ENTRIES)\n")
       failed = true
     }
@@ -278,7 +274,7 @@ var OPTIONS = { "from_source": false }
 var parseFlag = Fn.new {|argv|
   var selected = null
   for (a in argv) {
-    var flag = a.startsWith("--") && a.bytes.count > 2 ? Hk.slice(a, 2, a.bytes.count) : null
+    var flag = a.startsWith("--") && a.bytes.count > 2 ? Shell.slice(a, 2, a.bytes.count) : null
     if (flag == "help") {
       printHelp.call()
       Process.exit(0)
@@ -286,21 +282,21 @@ var parseFlag = Fn.new {|argv|
       OPTIONS["from_source"] = true
     } else if (flag != null) {
       if (!EDITIONS.contains(flag)) {
-        Hk.err("Błąd: nieznana flaga: --" + flag + "\n")
+        Shell.err("Błąd: nieznana flaga: --" + flag + "\n")
         printHelp.call()
         Process.exit(1)
       }
       if (selected != null) {
-        Hk.die("Błąd: można podać tylko jedną flagę edycji naraz (już wybrano --" +
+        Shell.die("Błąd: można podać tylko jedną flagę edycji naraz (już wybrano --" +
                selected + ", otrzymano --" + flag + ")\n")
       }
       selected = flag
     } else {
-      Hk.err("Ostrzeżenie: nieznany argument, ignoruję: " + a + "\n")
+      Shell.err("Ostrzeżenie: nieznany argument, ignoruję: " + a + "\n")
     }
   }
   if (OPTIONS["from_source"] && selected != "hwde") {
-    Hk.die("Błąd: --from-source ma sens wyłącznie razem z --hwde\n")
+    Shell.die("Błąd: --from-source ma sens wyłącznie razem z --hwde\n")
   }
   return selected
 }
@@ -323,15 +319,15 @@ var cloneUpdatesRepo = Fn.new {
 
   heading.call("Kopiowanie tapet (wallpaper-updates/wallpapers) i katalogu HackerOS")
   var wallpapers = REPO_TMP + "/wallpaper-updates/wallpapers"
-  if (Hk.isdir(wallpapers)) {
+  if (Shell.isdir(wallpapers)) {
     // Kopiujemy cały katalog "wallpapers" (a nie tylko jego zawartość),
     // żeby w TARGET_SHARE powstał podkatalog usr/share/wallpapers.
-    sh.call("cp -r " + Hk.quote(wallpapers) + " " + Hk.quote(TARGET_SHARE))
+    sh.call("cp -r " + Shell.quote(wallpapers) + " " + Shell.quote(TARGET_SHARE))
   } else {
     say.call("Ostrzeżenie: Nie znaleziono katalogu " + wallpapers)
   }
-  if (Hk.isdir(REPO_TMP + "/HackerOS")) {
-    sh.call("cp -r " + Hk.quote(REPO_TMP + "/HackerOS") + " " + Hk.quote(TARGET_SHARE))
+  if (Shell.isdir(REPO_TMP + "/HackerOS")) {
+    sh.call("cp -r " + Shell.quote(REPO_TMP + "/HackerOS") + " " + Shell.quote(TARGET_SHARE))
   }
 }
 
@@ -390,9 +386,9 @@ var extractArchives = Fn.new {
   // jako wpis najwyższego poziomu - wystarczy więc rozpakować je od
   // razu do ETC_SKEL, żeby powstało config/.../etc/skel/.oh-my-zsh/.
   for (pair in [[ETC_SKEL + "/oh-my-zsh.tar.gz", ETC_SKEL], [TARGET_SHARE + "/icons.tar.gz", TARGET_SHARE]]) {
-    if (Hk.exists(pair[0])) {
-      sh.call("tar -xzf " + Hk.quote(pair[0]) + " -C " + Hk.quote(pair[1]))
-      sh.call("rm " + Hk.quote(pair[0]))
+    if (Shell.exists(pair[0])) {
+      sh.call("tar -xzf " + Shell.quote(pair[0]) + " -C " + Shell.quote(pair[1]))
+      sh.call("rm " + Shell.quote(pair[0]))
     } else {
       say.call("Ostrzeżenie: Nie znaleziono archiwum " + pair[0])
     }
@@ -402,17 +398,17 @@ var extractArchives = Fn.new {
 var copyDesktopFiles = Fn.new {
   heading.call("Kopiowanie plików .desktop do usr/share/applications")
   var src = REPO_TMP + "/desktop-files"
-  if (Hk.isdir(src)) {
+  if (Shell.isdir(src)) {
     mkdirp.call(APPLICATIONS_DIR)
-    Hk.sh("cp " + src + "/*.desktop " + Hk.quote(APPLICATIONS_DIR) + " 2>/dev/null || true", true)
+    Shell.sh("cp " + src + "/*.desktop " + Shell.quote(APPLICATIONS_DIR) + " 2>/dev/null || true", true)
   } else {
     say.call("Ostrzeżenie: Nie znaleziono katalogu " + src)
   }
   heading.call("Usuwanie niechcianych plików .desktop z usr/share/applications")
   for (name in ["hdev.desktop", "HackerOS-Studio.desktop", "HackerOS-System-Monitor.desktop"]) {
     var path = APPLICATIONS_DIR + "/" + name
-    if (Hk.exists(path)) {
-      sh.call("rm -f " + Hk.quote(path))
+    if (Shell.exists(path)) {
+      sh.call("rm -f " + Shell.quote(path))
     } else {
       say.call("Ostrzeżenie: Nie znaleziono pliku do usunięcia: " + path)
     }
@@ -445,21 +441,21 @@ var downloadVivaldi = Fn.new {|edition|
   }
   heading.call("Sprawdzanie najnowszej wersji Vivaldi w internecie")
   var base = "https://vivaldi.com/download/vivaldi-stable_amd64.deb"
-  var url = capture.call("curl -sIL -o /dev/null -w \"\%{url_effective}\" " + Hk.quote(base))
-  var name = Hk.basename(url)
-  if (name == "") Hk.die("Błąd: nie udało się ustalić nazwy pliku Vivaldi z adresu: " + url + "\n")
+  var url = capture.call("curl -sIL -o /dev/null -w \"\%{url_effective}\" " + Shell.quote(base))
+  var name = Shell.basename(url)
+  if (name == "") Shell.die("Błąd: nie udało się ustalić nazwy pliku Vivaldi z adresu: " + url + "\n")
   var target = PACKAGES_CHROOT + "/" + name
 
   say.call("Najnowszy adres URL: " + url)
   say.call("Docelowy plik: " + target)
 
-  if (Hk.exists(target)) {
+  if (Shell.exists(target)) {
     say.call("Plik " + name + " już istnieje w " + PACKAGES_CHROOT + ". Jest aktualny.")
     return
   }
-  if (Hk.isdir(PACKAGES_CHROOT)) {
-    Hk.sh("find " + Hk.quote(PACKAGES_CHROOT) + " -type f -name 'vivaldi-stable*.deb' ! -name " +
-          Hk.quote(name) + " -delete", true)
+  if (Shell.isdir(PACKAGES_CHROOT)) {
+    Shell.sh("find " + Shell.quote(PACKAGES_CHROOT) + " -type f -name 'vivaldi-stable*.deb' ! -name " +
+          Shell.quote(name) + " -delete", true)
   }
   mkdirp.call(PACKAGES_CHROOT)
   say.call("Pobieranie najnowszej wersji Vivaldi...")
@@ -514,8 +510,8 @@ var hackerLang = Fn.new {
   clone.call(GH + "Hacker-Lang.git", LANG_TMP)
   var target = USR_LIB + "/HackerOS/Hacker-Lang"
   mkdirp.call(target)
-  if (Hk.isdir(LANG_TMP + "/main-libs")) {
-    sh.call("cp -r " + Hk.quote(LANG_TMP + "/main-libs") + "/. " + Hk.quote(target))
+  if (Shell.isdir(LANG_TMP + "/main-libs")) {
+    sh.call("cp -r " + Shell.quote(LANG_TMP + "/main-libs") + "/. " + Shell.quote(target))
   } else {
     say.call("Ostrzeżenie: Nie znaleziono katalogu main-libs w Hacker-Lang")
   }
@@ -562,9 +558,9 @@ var chmodStaticFiles = Fn.new {
 // wymaganiami niektórych edycji).
 var copyHelperDir = Fn.new {|src, useSudo|
   heading.call("Kopiowanie " + src + " do config/")
-  if (Hk.isdir(src)) {
+  if (Shell.isdir(src)) {
     mkdirp.call(CONFIG_DIR)
-    sh.call((useSudo ? "sudo " : "") + "cp -r " + Hk.quote(src) + "/. " + Hk.quote(CONFIG_DIR))
+    sh.call((useSudo ? "sudo " : "") + "cp -r " + Shell.quote(src) + "/. " + Shell.quote(CONFIG_DIR))
   } else {
     say.call("Ostrzeżenie: Nie znaleziono katalogu " + src)
   }
@@ -591,7 +587,7 @@ var gamingExtras = Fn.new {
   for (pair in [["hacker-mode.desktop", sessions + "/hacker-mode.desktop"],
                 ["hacker-mode-wrapper.desktop", APPLICATIONS_DIR + "/hacker-mode-wrapper.desktop"]]) {
     download.call(raw + pair[0], pair[1])
-    sh.call("chmod 644 " + Hk.quote(pair[1]))
+    sh.call("chmod 644 " + Shell.quote(pair[1]))
   }
   var script = TARGET_BIN + "/hacker-mode-session"
   download.call(raw + "hacker-mode-session", script)
@@ -654,9 +650,9 @@ var atomicPreBuild = Fn.new {
   heading.call("Tryb --atomic: klonowanie hammer i przenoszenie repo-HackerOS do /etc/hammer")
   clone.call(GH + "hammer.git", HAMMER_TMP)
   var src = HAMMER_TMP + "/repo-HackerOS"
-  if (Hk.isdir(src)) {
+  if (Shell.isdir(src)) {
     mkdirp.call(ETC_HAMMER_DIR)
-    sh.call("mv " + Hk.quote(src) + " " + Hk.quote(ETC_HAMMER_DIR + "/repo-HackerOS"))
+    sh.call("mv " + Shell.quote(src) + " " + Shell.quote(ETC_HAMMER_DIR + "/repo-HackerOS"))
   } else {
     say.call("Ostrzeżenie: Nie znaleziono katalogu " + src + " w sklonowanym repo hammer")
   }
@@ -695,14 +691,14 @@ var containerPreBuild = Fn.new {
   heading.call("Tryb --container: dodatkowe operacje")
 
   heading.call("Konwersja " + CONTAINER_SRC + " -> " + CONTAINER_DST)
-  if (!Hk.exists(CONTAINER_SRC)) {
-    Hk.die("Błąd: nie znaleziono " + CONTAINER_SRC + " -- edycja --container " +
+  if (!Shell.exists(CONTAINER_SRC)) {
+    Shell.die("Błąd: nie znaleziono " + CONTAINER_SRC + " -- edycja --container " +
            "wymaga tego pliku (lista pakietów apt do zainstalowania w kontenerze, " +
            "jedna nazwa na linię, linie zaczynające się od '#' są ignorowane).\n")
   }
   mkdirp.call(PACKAGE_LISTS_DIR)
-  sh.call("cp " + Hk.quote(CONTAINER_SRC) + " " + Hk.quote(CONTAINER_DST))
-  sh.call("rm -f " + Hk.quote(CONTAINER_SRC))
+  sh.call("cp " + Shell.quote(CONTAINER_SRC) + " " + Shell.quote(CONTAINER_DST))
+  sh.call("rm -f " + Shell.quote(CONTAINER_SRC))
 
   var removals = [
     [PACKAGE_LISTS_DIR + "/live.list.chroot", "rm -f ", "Usunięto (tylko dla --container): "],
@@ -768,7 +764,7 @@ var containerPreBuild = Fn.new {
     ["config/hooks/live/plymouth-spinner-theme.hook.chroot", "rm -f ", "Usunięto (tylko dla --container, brak pakietu plymouth): "]
   ]
   for (r in removals) {
-    if (Hk.exists(r[0])) {
+    if (Shell.exists(r[0])) {
       // Konwertuje CONTAINER_PACKAGE_LIST_SRC (płaski plik) na
       // CONTAINER_PACKAGE_LIST_DST (*.list.chroot) -- hackeros-builder scala
       // WSZYSTKIE pliki *.list.chroot w config/package-lists/ (patrz
@@ -787,7 +783,7 @@ var containerPreBuild = Fn.new {
       // helpers/container/. config/" próbowałoby nadpisać KATALOG
       // config/package-lists tym PLIKIEM i wywalało się z
       // "cp: cannot overwrite directory ... with non-directory".
-      sh.call(r[1] + Hk.quote(r[0]))
+      sh.call(r[1] + Shell.quote(r[0]))
       say.call(r[2] + r[0])
     }
   }
@@ -839,7 +835,7 @@ var containerPreBuild = Fn.new {
 // ── HWDE ──
 var hwdeFromSource = Fn.new {
   if (OPTIONS["from_source"]) return true
-  var env = Hk.lower(Hk.env("HWDE_FROM_SOURCE", ""))
+  var env = Shell.lower(Shell.env("HWDE_FROM_SOURCE", ""))
   return env == "1" || env == "true" || env == "yes"
 }
 
@@ -879,22 +875,22 @@ var hwdeClone = Fn.new {|ref|
   // 1. narzędzia: bit i hackerc (HackerScript) z wydań, wg manifest.hk
   rmrf.call(HWDE_TMP)
   var cmd = "git clone --depth 1 "
-  if (ref != null && ref != "") cmd = cmd + "--branch " + Hk.quote(ref) + " "
+  if (ref != null && ref != "") cmd = cmd + "--branch " + Shell.quote(ref) + " "
   // 2. klon repo HWDE (HWDE_REF pozwala przypiąć branch/tag)
 
   // 3. właśnie to: uruchamiamy po prostu bit (hackerc jest w PATH, bo bit
   // wywołuje go przy kompilacji)
-  sh.call(cmd + Hk.quote(HWDE_REPO_URL) + " " + Hk.quote(HWDE_TMP))
+  sh.call(cmd + Shell.quote(HWDE_REPO_URL) + " " + Shell.quote(HWDE_TMP))
 }
 
 var hwdeInstall = Fn.new {|rel, dst, mode, required|
   var src = HWDE_TMP + "/" + rel
-  if (!Hk.exists(src)) {
-    if (required) Hk.die("Błąd: w repo HWDE brakuje wymaganego pliku: " + rel + "\n")
+  if (!Shell.exists(src)) {
+    if (required) Shell.die("Błąd: w repo HWDE brakuje wymaganego pliku: " + rel + "\n")
     say.call("Ostrzeżenie: w repo HWDE brak pliku " + rel + " - pomijam")
     return
   }
-  sh.call("install -D -m " + mode + " " + Hk.quote(src) + " " + Hk.quote(dst))
+  sh.call("install -D -m " + mode + " " + Shell.quote(src) + " " + Shell.quote(dst))
 }
 
 var hwdeSupportFiles = Fn.new {
@@ -909,7 +905,7 @@ var hwdeSupportFiles = Fn.new {
   hwdeInstall.call("data/scripts/remove.hl", TARGET_SHARE + "/hwde/scripts/remove.hl", "755", false)
   hwdeInstall.call("LICENSE", TARGET_SHARE + "/licenses/hwde/LICENSE", "644", false)
   var docs = ["README.md", "docs/CONFIG.md", "docs/CUSTOMIZATION.md", "docs/ARCHITECTURE.md", "docs/WALLPAPERS.md"]
-  for (doc in docs) hwdeInstall.call(doc, TARGET_SHARE + "/doc/hwde/" + Hk.basename(doc), "644", false)
+  for (doc in docs) hwdeInstall.call(doc, TARGET_SHARE + "/doc/hwde/" + Shell.basename(doc), "644", false)
 }
 
 var hwdeReleaseBinary = Fn.new {
@@ -926,23 +922,23 @@ var hwdeBuild = Fn.new {
   mkdirp.call(HWDE_TOOLS_BIN)
   fetch.call("bit", V["bit"], "bit", HWDE_TOOLS_BIN + "/bit")
   fetch.call("HackerScript", V["HackerScript"], "hackerc", HWDE_TOOLS_BIN + "/hackerc")
-  if (!Hk.run("command -v cargo >/dev/null 2>&1")) {
+  if (!Shell.run("command -v cargo >/dev/null 2>&1")) {
     say.call("Ostrzeżenie: nie znaleziono cargo w PATH - bit build --release wymaga Rusta (>= 1.86).")
   }
-  hwdeClone.call(Hk.getenv("HWDE_REF"))
-  sh.call("cd " + Hk.quote(HWDE_TMP) + " && env PATH=" + Hk.quote(HWDE_TOOLS_BIN) + ":\"$PATH\" bit build --release")
+  hwdeClone.call(Shell.getenv("HWDE_REF"))
+  sh.call("cd " + Shell.quote(HWDE_TMP) + " && env PATH=" + Shell.quote(HWDE_TOOLS_BIN) + ":\"$PATH\" bit build --release")
 
   // 4. wynik: ./hwde (README HWDE); na wszelki wypadek szukamy też głębiej
   var built = HWDE_TMP + "/hwde"
-  if (!Hk.exists(built)) {
-    built = capture.call("find " + Hk.quote(HWDE_TMP) + " -type f -name hwde -perm -u+x " +
+  if (!Shell.exists(built)) {
+    built = capture.call("find " + Shell.quote(HWDE_TMP) + " -type f -name hwde -perm -u+x " +
         "-not -path '*/.git/*' -not -path '*/data/*' -not -path '*/session/*' 2>/dev/null | head -n 1")
   }
-  if (built == "" || !Hk.exists(built)) {
-    Hk.die("Błąd: bit build --release nie wytworzył binarki hwde w " + HWDE_TMP + "\n")
+  if (built == "" || !Shell.exists(built)) {
+    Shell.die("Błąd: bit build --release nie wytworzył binarki hwde w " + HWDE_TMP + "\n")
   }
   mkdirp.call(TARGET_BIN)
-  sh.call("install -m 755 " + Hk.quote(built) + " " + Hk.quote(TARGET_BIN + "/hwde"))
+  sh.call("install -m 755 " + Shell.quote(built) + " " + Shell.quote(TARGET_BIN + "/hwde"))
 }
 
 var KDE_PREFIXES = ["plasma-", "kde-plasma", "kwin"]
@@ -960,16 +956,16 @@ var isKdeShell = Fn.new {|name|
 var hwdeRemoveKde = Fn.new {
   heading.call("HWDE: usuwanie składników KDE Plasma z listy pakietów official")
   var path = PACKAGE_LISTS_DIR + "/live.list.chroot"
-  var content = Hk.read(path)
+  var content = Shell.read(path)
   if (content == null) {
     say.call("Ostrzeżenie: nie znaleziono " + path + " - nie ma z czego usuwać pakietów KDE (pomijam)")
     return
   }
   var kept = []
   var removed = []
-  for (line in Hk.lines(content)) {
+  for (line in Shell.lines(content)) {
     var hash = line.indexOf("#")
-    var code = Hk.trim(hash < 0 ? line : Hk.slice(line, 0, hash))
+    var code = Shell.trim(hash < 0 ? line : Shell.slice(line, 0, hash))
     for (ws in ["\t", "\r", "\x0b", "\x0c"]) code = code.replace(ws, " ")
     // Usuwa z config/package-lists/live.list.chroot (lista pakietów official)
     // składniki KDE Plasma, żeby HWDE był jedynym środowiskiem graficznym.
@@ -986,7 +982,7 @@ var hwdeRemoveKde = Fn.new {
       kept.add(line)
     }
   }
-  if (!Hk.write(path, kept.join("\n") + "\n")) Hk.die("Błąd: nie można zapisać: " + path + "\n")
+  if (!Shell.write(path, kept.join("\n") + "\n")) Shell.die("Błąd: nie można zapisać: " + path + "\n")
   say.call("Usunięto z " + path + " (" + removed.count.toString + "): " +
            (removed.count > 0 ? removed.join(", ") : "(nic)"))
 }
@@ -995,10 +991,10 @@ var hwdePatchSddm = Fn.new {
   heading.call("HWDE: podmiana sesji Plasma -> HWDE w konfiguracji SDDM")
   var etc = "config/includes.chroot_after_packages/etc"
   var targets = []
-  if (Hk.exists(etc + "/sddm.conf")) targets.add(etc + "/sddm.conf")
-  if (Hk.isdir(etc + "/sddm.conf.d")) {
-    var found = Hk.capture("find " + Hk.quote(etc + "/sddm.conf.d") + " -type f -name '*.conf' 2>/dev/null")
-    targets.addAll(Hk.lines(found))
+  if (Shell.exists(etc + "/sddm.conf")) targets.add(etc + "/sddm.conf")
+  if (Shell.isdir(etc + "/sddm.conf.d")) {
+    var found = Shell.capture("find " + Shell.quote(etc + "/sddm.conf.d") + " -type f -name '*.conf' 2>/dev/null")
+    targets.addAll(Shell.lines(found))
   }
   if (targets.count == 0) {
     say.call("Brak plików konfiguracyjnych SDDM w " + etc + " - nic do podmiany")
@@ -1009,7 +1005,7 @@ var hwdePatchSddm = Fn.new {
     // ją na sesję HWDE (hwde.desktop). Dotyczy tylko linii Session=...plasma...
 
     // zwykłe -E (bez wieloznaczności \s) - plik jest tekstem INI
-    Hk.sh("sed -i -E 's/^([[:space:]]*Session[[:space:]]*=).*plasma.*$/\\1hwde.desktop/I' " + Hk.quote(path), true)
+    Shell.sh("sed -i -E 's/^([[:space:]]*Session[[:space:]]*=).*plasma.*$/\\1hwde.desktop/I' " + Shell.quote(path), true)
   }
 }
 
@@ -1026,7 +1022,7 @@ var hwdePreBuild = Fn.new {
   // zachowuje bit x, np. po rozpakowaniu z .zip). Hook 9990-hwde-no-lxqt
   // usuwa sesję LXQt (wciągniętą przez lxqt-policykit) i ustawia labwc
   // jako jej WM - bez tego może wyskoczyć "Welcome to LXQt".
-  Hk.sh("find config/hooks -type f -name '*.hook.*' -exec chmod +x {} +", true)
+  Shell.sh("find config/hooks -type f -name '*.hook.*' -exec chmod +x {} +", true)
 
   hwdeRemoveKde.call()
   hwdePatchSddm.call()
@@ -1059,8 +1055,8 @@ var preBuild = Fn.new {|edition|
 var installWrenIntoImage = Fn.new {
   heading.call("Kopiowanie interpretera Wren do obrazu (/usr/local/bin/wren)")
   var wren = capture.call("command -v wren")
-  if (wren == "") Hk.die("Błąd: nie znaleziono 'wren' w PATH - uruchom tools/wren/install-wren.sh\n")
-  sh.call("install -D -m 755 " + Hk.quote(wren) + " " + Hk.quote(USR_LOCAL_BIN + "/wren"))
+  if (wren == "") Shell.die("Błąd: nie znaleziono 'wren' w PATH - zainstaluj: hpm install wren (albo packaging/wren/scripts/build-wren.sh)\n")
+  sh.call("install -D -m 755 " + Shell.quote(wren) + " " + Shell.quote(USR_LOCAL_BIN + "/wren"))
 }
 
 
@@ -1100,40 +1096,40 @@ var installWrenIntoImage = Fn.new {
 // konwertuje splash.svg na tła dla poszczególnych bootloaderów.
 var applyBootSplash = Fn.new {
   heading.call("Podmiana tła bootloadera (splash.svg) na grafikę HackerOS")
-  if (!Hk.exists(OUR_SPLASH)) {
-    Hk.die("Błąd: nie znaleziono " + OUR_SPLASH + " w repozytorium - pomijam podmianę tła bootloadera.\n")
+  if (!Shell.exists(OUR_SPLASH)) {
+    Shell.die("Błąd: nie znaleziono " + OUR_SPLASH + " w repozytorium - pomijam podmianę tła bootloadera.\n")
   }
-  if (!Hk.isdir(LB_BOOTLOADERS_DIR)) {
+  if (!Shell.isdir(LB_BOOTLOADERS_DIR)) {
     say.call("Ostrzeżenie: katalog " + LB_BOOTLOADERS_DIR + " nie istnieje " +
              "(live-build nie jest jeszcze zainstalowany na tym etapie?) - pomijam podmianę tła bootloadera.")
     return
   }
-  if (Hk.exists(SYSTEM_SPLASH)) {
-    sh.call("sudo cp -f " + Hk.quote(OUR_SPLASH) + " " + Hk.quote(SYSTEM_SPLASH))
+  if (Shell.exists(SYSTEM_SPLASH)) {
+    sh.call("sudo cp -f " + Shell.quote(OUR_SPLASH) + " " + Shell.quote(SYSTEM_SPLASH))
     say.call("Podmieniono " + SYSTEM_SPLASH + " na " + OUR_SPLASH)
   } else {
     say.call("Ostrzeżenie: nie znaleziono " + SYSTEM_SPLASH + " w tej wersji live-build - sprawdzam dodatkowe lokalizacje.")
   }
 
   var findFiles = Fn.new {|name|
-    return Hk.lines(Hk.capture("find " + Hk.quote(LB_BOOTLOADERS_DIR) +
+    return Shell.lines(Shell.capture("find " + Shell.quote(LB_BOOTLOADERS_DIR) +
         " -mindepth 2 -type f -name '" + name + "' 2>/dev/null"))
   }
   for (path in findFiles.call("splash.svg")) {
     say.call("Znaleziono dodatkowy plik tła bootloadera (svg): " + path + " - podmieniam")
-    sh.call("sudo cp -f " + Hk.quote(OUR_SPLASH) + " " + Hk.quote(path))
+    sh.call("sudo cp -f " + Shell.quote(OUR_SPLASH) + " " + Shell.quote(path))
   }
   for (path in findFiles.call("splash.png")) {
     say.call("Znaleziono dodatkowy plik tła bootloadera (png): " + path)
     var convert = null
-    if (Hk.run("command -v rsvg-convert >/dev/null 2>&1")) {
-      convert = "rsvg-convert " + Hk.quote(OUR_SPLASH) + " -o /tmp/hackeros-splash.png"
-    } else if (Hk.run("command -v convert >/dev/null 2>&1")) {
-      convert = "convert " + Hk.quote(OUR_SPLASH) + " /tmp/hackeros-splash.png"
+    if (Shell.run("command -v rsvg-convert >/dev/null 2>&1")) {
+      convert = "rsvg-convert " + Shell.quote(OUR_SPLASH) + " -o /tmp/hackeros-splash.png"
+    } else if (Shell.run("command -v convert >/dev/null 2>&1")) {
+      convert = "convert " + Shell.quote(OUR_SPLASH) + " /tmp/hackeros-splash.png"
     }
     if (convert != null) {
-      Hk.sh(convert, true)
-      Hk.sh("sudo cp -f /tmp/hackeros-splash.png " + Hk.quote(path), true)
+      Shell.sh(convert, true)
+      Shell.sh("sudo cp -f /tmp/hackeros-splash.png " + Shell.quote(path), true)
     } else {
       say.call("Ostrzeżenie: brak rsvg-convert/convert - nie mogę przekonwertować " + OUR_SPLASH +
                " do PNG, pomijam " + path)
@@ -1173,9 +1169,9 @@ var runBuild = Fn.new {|edition|
     script = "build/build-hackeros-" + edition
   }
   heading.call("Wszystkie operacje plikowe zakończone. Uruchamianie " + script)
-  if (!Hk.exists(script)) Hk.die("Błąd: Skrypt " + script + " nie istnieje!\n")
+  if (!Shell.exists(script)) Shell.die("Błąd: Skrypt " + script + " nie istnieje!\n")
   chmodx.call(script)
-  sh.call("wren " + Hk.quote(script))
+  sh.call("wren " + Shell.quote(script))
 }
 
 var edition = parseFlag.call(Process.arguments)
