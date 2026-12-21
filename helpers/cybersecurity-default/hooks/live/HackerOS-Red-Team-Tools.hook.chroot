@@ -26,8 +26,8 @@
 # ktory buduje narzedzia ze zrodel) - oba etapy wykonuja sie wiec w tym
 # samym buildzie, jeden po drugim.
 #
-# Skrypt jest napisany w Wren i wykonywany interpreterem "wren" (z latka
-# HackerOS - tools/wren/). Debian nie ma takiej paczki, wiec build.wren
+# Skrypt jest napisany w Wren i wykonywany interpreterem "wren" (wren-console, pakiet
+# hpm "wren"). Debian nie ma takiej paczki, wiec build.wren
 # kopiuje binarke do config/includes.chroot_after_packages/usr/local/bin/.
 #
 # Styl bledoodpornosci jest spojny z reszta hookow tej edycji
