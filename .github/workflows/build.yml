@@ -132,9 +132,15 @@ jobs:
           sudo add-apt-repository -y ppa:deadsnakes/ppa
           sudo apt-get update
           sudo apt-get install -y python3.13 python3.13-venv python3.13-dev
-      - name: Budowa i instalacja Wren (z łatką HackerOS)
-        # Oficjalny wren-cli nie umie uruchamiać poleceń - patrz tools/wren/.
-        run: bash tools/wren/install-wren.sh
+      - name: Wren + Dirt + biblioteka std (te same skrypty, co pakiety hpm `wren` i `dirt`)
+        # Wren (wren-console, pinowany commit) i Dirt budujemy skryptami z repozytorium
+        # `packaging` - tymi samymi, które hpm uruchamia przy `hpm install wren dirt`.
+        # `dirt install` (wren-package) klonuje std do wren_modules/ według package.wren.
+        run: |
+          git clone --depth 1 https://github.com/HackerOS-Linux-System/packaging.git /tmp/hackeros-packaging
+          bash /tmp/hackeros-packaging/wren/scripts/build-wren.sh --prefix /usr/local
+          bash /tmp/hackeros-packaging/dirt/scripts/build-dirt.sh --prefix /usr/local
+          dirt install
 
       - name: Instalacja live-build (najnowsza wersja ze źródeł Debian Live Team) i narzędzi do tworzenia obrazu ISO
         run: |
