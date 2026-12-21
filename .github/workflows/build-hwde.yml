@@ -39,7 +39,7 @@ jobs:
     timeout-minutes: 240
     # Build w Debianie testing (forky) - ta sama baza co budowany system:
     # aktualne live-build/debootstrap/klucze archiwum oraz python3.13
-    # prosto z apt (Wren budujemy z tools/wren/). --privileged jest potrzebne debootstrapowi/live-build
+    # prosto z apt (Wren budujemy skryptem z repozytorium packaging). --privileged jest potrzebne debootstrapowi/live-build
     # (mount, chroot). Katalogi hosta są montowane, żeby zwolnić miejsce na
     # dysku runnera (ISO + chroot zajmują kilkanaście GB).
     container:
@@ -105,9 +105,15 @@ jobs:
           curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain stable
           echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
 
-      - name: Budowa i instalacja Wren (z łatką HackerOS)
-        # Oficjalny wren-cli nie umie uruchamiać poleceń - patrz tools/wren/.
-        run: bash tools/wren/install-wren.sh
+      - name: Wren + Dirt + biblioteka std (te same skrypty, co pakiety hpm `wren` i `dirt`)
+        # Wren (wren-console, pinowany commit) i Dirt budujemy skryptami z repozytorium
+        # `packaging` - tymi samymi, które hpm uruchamia przy `hpm install wren dirt`.
+        # `dirt install` (wren-package) klonuje std do wren_modules/ według package.wren.
+        run: |
+          git clone --depth 1 https://github.com/HackerOS-Linux-System/packaging.git /tmp/hackeros-packaging
+          bash /tmp/hackeros-packaging/wren/scripts/build-wren.sh --prefix /usr/local
+          bash /tmp/hackeros-packaging/dirt/scripts/build-dirt.sh --prefix /usr/local
+          dirt install
 
       - name: Budowanie ISO (wren build.wren --hwde)
         run: |
