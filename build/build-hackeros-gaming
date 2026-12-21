@@ -5,7 +5,8 @@
 // więc kopiujemy je do binary/live/ z doklejonym sufiksem "-none", dzięki
 // czemu wzorzec generowany przez live-build trafia w istniejące pliki.
 // (To był błąd: "file `/live/vmlinuz-*none' not found".)
-import "../lib/hk" for Hk
+import "std/shell" for Shell
+import "std/hackeros" for HackerOS
 import "os" for Process
 
 var BINARY_FILE = "/usr/lib/live/build/binary"
@@ -15,14 +16,14 @@ var SUFFIX = "none"
 // blad przerywa main; kopia binary jest przywracana w kazdym przypadku
 var sh = Fn.new {|cmd|
   System.write("+ " + cmd + "\n")
-  if (!Hk.run(cmd)) Fiber.abort("Błąd: polecenie nie powiodło się: " + cmd)
+  if (!Shell.run(cmd)) Fiber.abort("Błąd: polecenie nie powiodło się: " + cmd)
 }
 
 var restoreBackup = Fn.new {
-  if (Hk.exists(BINARY_BACKUP)) {
+  if (Shell.exists(BINARY_BACKUP)) {
     System.write("==> Przywracam oryginalny plik...\n")
-    Hk.run("sudo cp " + Hk.quote(BINARY_BACKUP) + " " + Hk.quote(BINARY_FILE))
-    Hk.run("sudo rm " + Hk.quote(BINARY_BACKUP))
+    Shell.run("sudo cp " + Shell.quote(BINARY_BACKUP) + " " + Shell.quote(BINARY_FILE))
+    Shell.run("sudo rm " + Shell.quote(BINARY_BACKUP))
   }
 }
 
@@ -38,7 +39,7 @@ var restoreBackup = Fn.new {
 // =====================================================================
 var patchBinaryScript = Fn.new {
   System.write("==> Patchowanie...\n")
-  var content = Hk.read(BINARY_FILE)
+  var content = Shell.read(BINARY_FILE)
   if (content == null) Fiber.abort("Nie mogę otworzyć do odczytu: " + BINARY_FILE)
 
   var old = "lb binary_syslinux \"${@}\""
@@ -62,14 +63,14 @@ var patchBinaryScript = Fn.new {
   var at = content.indexOf(old)
   if (at < 0) Fiber.abort("Nie znaleziono wzorca do podmiany w " + BINARY_FILE)
   var end = at + old.bytes.count
-  var patched = Hk.slice(content, 0, at) + new + Hk.slice(content, end, content.bytes.count)
+  var patched = Shell.slice(content, 0, at) + new + Shell.slice(content, end, content.bytes.count)
 
   // Zapis do systemowego pliku wymaga roota - piszemy do pliku tymczasowego,
   // a potem podmieniamy go przez sudo cp.
-  var tmp = Hk.rtrim(Hk.capture("mktemp /tmp/lua_XXXXXX"))
-  Hk.write(tmp, patched)
-  sh.call("sudo cp " + Hk.quote(tmp) + " " + Hk.quote(BINARY_FILE))
-  Hk.run("rm -f " + Hk.quote(tmp))
+  var tmp = Shell.rtrim(Shell.capture("mktemp /tmp/lua_XXXXXX"))
+  Shell.write(tmp, patched)
+  sh.call("sudo cp " + Shell.quote(tmp) + " " + Shell.quote(BINARY_FILE))
+  Shell.run("rm -f " + Shell.quote(tmp))
 }
 
 // =====================================================================
@@ -143,8 +144,8 @@ echo "I: Initrd: $INAME"
 
 var writeHook = Fn.new {|path, content|
   sh.call("mkdir -p config/hooks/normal")
-  if (!Hk.write(path, content)) Fiber.abort("Nie mogę utworzyć pliku: " + path)
-  sh.call("chmod +x " + Hk.quote(path))
+  if (!Shell.write(path, content)) Fiber.abort("Nie mogę utworzyć pliku: " + path)
+  sh.call("chmod +x " + Shell.quote(path))
 }
 
 // =====================================================================
@@ -155,33 +156,33 @@ var main = Fn.new {
   // przywracamy oryginał, żeby nie zrobić backupu już spatchowanego pliku
   // i nie dublować patcha.
   restoreBackup.call()
-  sh.call(Hk.forkyLink)
+  sh.call(HackerOS.forkyLink)
 
   System.write("==> Backup " + BINARY_FILE + "...\n")
-  sh.call("sudo cp " + Hk.quote(BINARY_FILE) + " " + Hk.quote(BINARY_BACKUP))
+  sh.call("sudo cp " + Shell.quote(BINARY_FILE) + " " + Shell.quote(BINARY_BACKUP))
 
   patchBinaryScript.call()
 
   System.write("==> Weryfikacja patcha:\n")
-  sh.call("grep -n -A8 \"Kopiowanie jadra\" " + Hk.quote(BINARY_FILE))
+  sh.call("grep -n -A8 \"Kopiowanie jadra\" " + Shell.quote(BINARY_FILE))
 
   sh.call("sudo lb clean --purge")
   // Usuń stare hooki binary, żeby nie przeszkadzały
-  Hk.run("rm -f config/hooks/normal/0020-xanmod-binary.hook.binary")
+  Shell.run("rm -f config/hooks/normal/0020-xanmod-binary.hook.binary")
 
   sh.call("lb config --distribution forky --architectures amd64 " +
           "--apt-options \"--allow-unauthenticated --yes\" --firmware-chroot true " +
           "--linux-flavours \"none\" --linux-packages \"none\" --security false " +
           "--debootstrap-options \"--include=gnupg\"")
 
-  sh.call("sudo rm -rf " + Hk.quote("config/includes.chroot_after_packages/usr/bin/chker") + " " +
-          Hk.quote("config/includes.chroot_after_packages/usr/bin/hackeros-steam"))
+  sh.call("sudo rm -rf " + Shell.quote("config/includes.chroot_after_packages/usr/bin/chker") + " " +
+          Shell.quote("config/includes.chroot_after_packages/usr/bin/hackeros-steam"))
 
   // (po "lb clean --purge" + "lb config" plik config/chroot jest generowany
   // od nowa, więc dopisujemy i386 tylko jeśli wpisu jeszcze nie ma)
-  if (!Hk.run("grep -qs '^LB_ADD_ARCHITECTURES=' config/chroot")) {
-    var current = Hk.read("config/chroot")
-    if (!Hk.write("config/chroot", (current == null ? "" : current) + "LB_ADD_ARCHITECTURES=\"i386\"\n")) {
+  if (!Shell.run("grep -qs '^LB_ADD_ARCHITECTURES=' config/chroot")) {
+    var current = Shell.read("config/chroot")
+    if (!Shell.write("config/chroot", (current == null ? "" : current) + "LB_ADD_ARCHITECTURES=\"i386\"\n")) {
       Fiber.abort("Nie mogę otworzyć do dopisania: config/chroot")
     }
   }
@@ -197,4 +198,4 @@ var main = Fn.new {
 var fiber = Fiber.new { main.call() }
 fiber.try()
 restoreBackup.call()
-if (fiber.error != null) Hk.die(fiber.error.toString + "\n")
+if (fiber.error != null) Shell.die(fiber.error.toString + "\n")
