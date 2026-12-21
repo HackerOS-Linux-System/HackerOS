@@ -12,9 +12,10 @@
 // Czyścimy poprzednie buildy
 
 
-import "../lib/hk" for Hk
+import "std/shell" for Shell
+import "std/hackeros" for HackerOS
 
-Hk.lbBuild("trixie", "")
+HackerOS.lbBuild("trixie", "")
 
 
 
