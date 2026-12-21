@@ -21,9 +21,10 @@
 // /etc/hammer/oci.hk, bez apt/apt-get na finalnie zainstalowanym dysku --
 // patrz README.md hackeros-builder) i z niego hybrydowe ISO (BIOS+UEFI).
 // =====================================================================
-import "../lib/hk" for Hk
+import "std/shell" for Shell
+import "std/hackeros" for HackerOS
 
-Hk.shA(Hk.forkyLink)
+Shell.shA(HackerOS.forkyLink)
 
 // =====================================================================
 // KROK 1: DEBOOTSTRAP NIE ZNA JESZCZE "forky" JAKO TAKIEGO
@@ -49,17 +50,17 @@ Hk.shA(Hk.forkyLink)
 // Lokalnie (poza CI) mozna go tez ustawic recznie ta sama zmienna
 // srodowiskowa przed uruchomieniem build.wren --atomic.
 var CONFIG_HK = "config/config.hk"
-var token = Hk.env("ATOMIC_TOKEN", "")
+var token = Shell.env("ATOMIC_TOKEN", "")
 if (token == "") {
-  Hk.err("Ostrzezenie: zmienna srodowiskowa ATOMIC_TOKEN jest pusta - " +
+  Shell.err("Ostrzezenie: zmienna srodowiskowa ATOMIC_TOKEN jest pusta - " +
          "config/config.hk zostanie zapisany z pustym tokenem w [auth] -> token. " +
          "hackeros-builder prawdopodobnie odmowi publikacji obrazu OCI bez waznego tokena.\n")
 }
 
-if (Hk.exists(CONFIG_HK)) {
-  Hk.setToken(CONFIG_HK, token)
+if (Shell.exists(CONFIG_HK)) {
+  HackerOS.setToken(CONFIG_HK, token)
 } else {
-  Hk.die("Blad: nie znaleziono " + CONFIG_HK + " - oczekiwano ze build.wren " +
+  Shell.die("Blad: nie znaleziono " + CONFIG_HK + " - oczekiwano ze build.wren " +
          "(step_atomic_pre_build -> copy_helper_dir(\"helpers/atomic\", false)) " +
          "juz go tam skopiowal z helpers/atomic/config.hk. Przerywam.\n")
 }
@@ -102,8 +103,8 @@ var kernelList = [
   "live-boot",
   "live-boot-initramfs-tools"
 ].join("\n") + "\n"
-if (!Hk.write(kernelListPath, kernelList)) {
-  Hk.die("Blad: nie mozna utworzyc " + kernelListPath + "\n")
+if (!Shell.write(kernelListPath, kernelList)) {
+  Shell.die("Blad: nie mozna utworzyc " + kernelListPath + "\n")
 }
 
 // =====================================================================
@@ -133,23 +134,23 @@ if (!Hk.write(kernelListPath, kernelList)) {
 // hackeros-builder -- instalator (razem ze swoja konfiguracja) dostaje ISO
 // wylacznie od hackeros-builder, nie z config/ tego repo.
 var liveListPath = "config/package-lists/live.list.chroot"
-if (Hk.exists(liveListPath)) {
+if (Shell.exists(liveListPath)) {
   var removedNames = ["calamares", "calamares-settings-debian"]
   var lines = []
-  for (line in (Hk.read(liveListPath) + "\n").split("\n")[0...-1]) {
-    var trimmed = Hk.trim(line)
+  for (line in (Shell.read(liveListPath) + "\n").split("\n")[0...-1]) {
+    var trimmed = Shell.trim(line)
     if (removedNames.contains(trimmed)) {
       System.write("Usunieto z " + liveListPath + ": " + trimmed + "\n")
     } else {
       lines.add(line)
     }
   }
-  Hk.write(liveListPath, lines.join("\n"))
+  Shell.write(liveListPath, lines.join("\n"))
 } else {
-  Hk.err("Ostrzezenie: nie znaleziono " + liveListPath + " -- pomijam usuwanie wpisow calamares.\n")
+  Shell.err("Ostrzezenie: nie znaleziono " + liveListPath + " -- pomijam usuwanie wpisow calamares.\n")
 }
 
-Hk.moveBranding()
+HackerOS.moveBranding()
 
 // BRANDING INSTALATORA: hackeros-builder bierze logo i banner instalatora z
 // config/includes.chroot_after_packages/etc/calamares/branding/debian
@@ -165,8 +166,8 @@ Hk.moveBranding()
 var WORKDIR = "hackeros-build-work-atomic"
 var OUTPUT = "HackerOS-atomic.iso"
 
-if (!Hk.hasBuilder) {
-  Hk.die("Blad: polecenie 'hackeros-builder' nie jest dostepne w PATH.\n" +
+if (!HackerOS.hasBuilder) {
+  Shell.die("Blad: polecenie 'hackeros-builder' nie jest dostepne w PATH.\n" +
          "Ta edycja wymaga zainstalowania hackeros-builder w kroku CI PRZED " +
          "uruchomieniem build.wren --atomic (analogicznie do kroku 'Instalacja " +
          "hackeros-builder' dla edycji cybersecurity-default). Zobacz .github/workflows/build-immutable.yml.\n")
@@ -178,9 +179,9 @@ if (!Hk.hasBuilder) {
 // juz istnieje w registry pod tagiem z config/config.hk). Ustawiane przez
 // .github/workflows/build-immutable.yml (input "build_target"); lokalnie
 // domyslnie "all" jesli zmienna nie jest ustawiona.
-var buildTarget = Hk.buildTarget()
-Hk.shA("sudo hackeros-builder --project " + Hk.quote(".") + " --workdir " + Hk.quote(WORKDIR) +
-       " --output " + Hk.quote(OUTPUT) + " build " + buildTarget)
+var buildTarget = HackerOS.buildTarget()
+Shell.shA("sudo hackeros-builder --project " + Shell.quote(".") + " --workdir " + Shell.quote(WORKDIR) +
+       " --output " + Shell.quote(OUTPUT) + " build " + buildTarget)
 
 
 
