@@ -10,7 +10,8 @@
 // Ten plik byl wczesniej calkowicie pusty (0 bajtow) - edycja
 // --cybersecurity-default nie robila NIC.
 // =====================================================================
-import "../lib/hk" for Hk
+import "std/shell" for Shell
+import "std/hackeros" for HackerOS
 
 // =====================================================================
 // KROK 1: SKLADANIE config/ Z helpers/cybersecurity + helpers/cybersecurity-default
@@ -22,11 +23,11 @@ import "../lib/hk" for Hk
 // config/config.hk (wymagane przez hackeros-builder: "musi zawierac
 // config/config.hk") pochodzi z cybersecurity-default, a reszta configu
 // (hooki/pakiety/include'y) jest dziedziczona z cybersecurity.
-Hk.shA("mkdir -p config")
-Hk.shA("cp -r helpers/cybersecurity/. config/")
-Hk.shA("cp -r helpers/cybersecurity-default/. config/")
+Shell.shA("mkdir -p config")
+Shell.shA("cp -r helpers/cybersecurity/. config/")
+Shell.shA("cp -r helpers/cybersecurity-default/. config/")
 
-Hk.moveBranding()
+HackerOS.moveBranding()
 
 // =====================================================================
 // KROK 1b: USUWANIE WLASNEJ KONFIGURACJI CALAMARES -- hackeros-builder MA WLASNA
@@ -63,17 +64,17 @@ Hk.moveBranding()
 // Lokalnie (poza CI) mozna go tez ustawic recznie ta sama zmienna
 // srodowiskowa przed uruchomieniem build.wren --cybersecurity-default.
 var CONFIG_HK = "config/config.hk"
-var token = Hk.env("CYBERSECURITY_DEFAULT_TOKEN", "")
+var token = Shell.env("CYBERSECURITY_DEFAULT_TOKEN", "")
 if (token == "") {
-  Hk.err("Ostrzezenie: zmienna srodowiskowa CYBERSECURITY_DEFAULT_TOKEN jest pusta - " +
+  Shell.err("Ostrzezenie: zmienna srodowiskowa CYBERSECURITY_DEFAULT_TOKEN jest pusta - " +
          "config/config.hk zostanie zapisany z pustym tokenem w [auth] -> token. " +
          "hackeros-builder prawdopodobnie odmowi publikacji bez waznego tokena.\n")
 }
 
-if (Hk.exists(CONFIG_HK)) {
-  Hk.setToken(CONFIG_HK, token)
+if (Shell.exists(CONFIG_HK)) {
+  HackerOS.setToken(CONFIG_HK, token)
 } else {
-  Hk.die("Blad: nie znaleziono " + CONFIG_HK + " po skopiowaniu helpers/cybersecurity-default - przerywam.\n")
+  Shell.die("Blad: nie znaleziono " + CONFIG_HK + " po skopiowaniu helpers/cybersecurity-default - przerywam.\n")
 }
 
 // Podmieniamy linie "-> token => ..." (pusta lub nie) na wartosc z env.
@@ -86,8 +87,8 @@ if (Hk.exists(CONFIG_HK)) {
 var WORKDIR = "hackeros-build-work-cybersecurity-default"
 var OUTPUT = "HackerOS-cybersecurity-default.iso"
 
-if (!Hk.hasBuilder) {
-  Hk.die("Blad: polecenie 'hackeros-builder' nie jest dostepne w PATH.\n" +
+if (!HackerOS.hasBuilder) {
+  Shell.die("Blad: polecenie 'hackeros-builder' nie jest dostepne w PATH.\n" +
          "Ta edycja wymaga zainstalowania hackeros-builder w kroku CI PRZED " +
          "uruchomieniem build.wren --cybersecurity-default (analogicznie do kroku " +
          "'Instalacja live-build' dla pozostalych edycji). Zobacz .github/workflows/build.yml.\n")
@@ -110,6 +111,6 @@ if (!Hk.hasBuilder) {
 // jesli nie zostanie uzupelniony przed uruchomieniem tego builda, "build
 // iso" zakonczy sie bledem "nie znaleziono jadra w /boot" (dokladnie jak
 // w edycji atomic bez wlasnego jadra).
-var buildTarget = Hk.buildTarget()
-Hk.shA("sudo hackeros-builder --project " + Hk.quote(".") + " --workdir " + Hk.quote(WORKDIR) +
-       " --output " + Hk.quote(OUTPUT) + " build " + buildTarget)
+var buildTarget = HackerOS.buildTarget()
+Shell.shA("sudo hackeros-builder --project " + Shell.quote(".") + " --workdir " + Shell.quote(WORKDIR) +
+       " --output " + Shell.quote(OUTPUT) + " build " + buildTarget)
