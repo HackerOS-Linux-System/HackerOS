@@ -12,18 +12,18 @@
 // helpers/cybersecurity/ (hooki, package-lists, archives, includes...) jest
 // częścią repo i wystarczy skopiować jego zawartość do config/.
 
-import "../lib/hk" for Hk
+import "std/shell" for Shell
 
-Hk.sh("mkdir -p config")
-Hk.sh("cp -r helpers/cybersecurity/. config/")
+Shell.sh("mkdir -p config")
+Shell.sh("cp -r helpers/cybersecurity/. config/")
 
 // Debootstrap zna "trixie" natywnie (Debian Stable) - nie trzeba go
 // podpinać pod skrypt "sid" tak jak przy forky/testing.
 
 // Czyścimy poprzednie buildy
 // Konfiguracja live-build z firmware i repo non-free-firmware
-Hk.sh("sudo lb clean --purge")
-Hk.sh("lb config --distribution trixie --architectures amd64 " +
+Shell.sh("sudo lb clean --purge")
+Shell.sh("lb config --distribution trixie --architectures amd64 " +
       "--apt-options \"--allow-unauthenticated --yes\" --firmware-chroot true")
 // Budowa obrazu
-Hk.sh("sudo lb build")
+Shell.sh("sudo lb build")
