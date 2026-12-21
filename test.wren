@@ -1,31 +1,31 @@
 #!/usr/bin/env wren
-import "./lib/hk" for Hk
+import "std/shell" for Shell
 import "os" for Process
 import "random" for Random
 
 var REPO = "HackerOS-Linux-System/HackerOS"
 var API_BASE = "https://api.github.com/repos/" + REPO
-var WORKDIR = Hk.env("HOME", "/tmp") + "/.cache/hackeros-test"
-var STATE = { "token": Hk.getenv("GITHUB_TOKEN") }
+var WORKDIR = Shell.env("HOME", "/tmp") + "/.cache/hackeros-test"
+var STATE = { "token": Shell.getenv("GITHUB_TOKEN") }
 var RANDOM = Random.new()
 
 // ── pomocnicze ──
-var capture = Fn.new {|cmd| Hk.capture(cmd + " 2>&1") }
-var run = Fn.new {|cmd| Hk.run(cmd) }
-var hasCmd = Fn.new {|cmd| Hk.trim(capture.call("command -v " + cmd)) != "" }
+var capture = Fn.new {|cmd| Shell.capture(cmd + " 2>&1") }
+var run = Fn.new {|cmd| Shell.run(cmd) }
+var hasCmd = Fn.new {|cmd| Shell.trim(capture.call("command -v " + cmd)) != "" }
 var ask = Fn.new {|prompt|
   System.write(prompt)
-  return Hk.readLine() || ""
+  return Shell.readLine() || ""
 }
 var askYesNo = Fn.new {|prompt, defaultNo|
-  var ans = Hk.lower(ask.call(prompt + (defaultNo ? " [t/N]: " : " [T/n]: ")))
+  var ans = Shell.lower(ask.call(prompt + (defaultNo ? " [t/N]: " : " [T/n]: ")))
   if (defaultNo) return ["t", "tak", "y", "yes"].contains(ans)
   return !["n", "nie", "no"].contains(ans)
 }
 var info = Fn.new {|m| System.print("[INFO]  " + m) }
 var warn = Fn.new {|m| System.print("[UWAGA] " + m) }
-var die = Fn.new {|m| Hk.die("[BŁĄD]  " + m + "\n") }
-var mkdirp = Fn.new {|path| capture.call("mkdir -p " + Hk.q(path)) }
+var die = Fn.new {|m| Shell.die("[BŁĄD]  " + m + "\n") }
+var mkdirp = Fn.new {|path| capture.call("mkdir -p " + Shell.q(path)) }
 
 // ── wersja / wzorzec artefaktów ──
 var args = Process.allArguments
@@ -39,13 +39,13 @@ var isVersionChar = Fn.new {|c| "0123456789.".contains(c) }
 
 // pierwsze "version => X.Y" w pliku
 var readVersion = Fn.new {
-  var content = Hk.read(CONFIG_HK_PATH)
+  var content = Shell.read(CONFIG_HK_PATH)
   if (content == null) return null
   var chunks = content.split("version")
   for (i in 1...chunks.count) {
     var rest = chunks[i].trimStart(" \t\n\r\x0b\x0c")
     if (!rest.startsWith("=>")) continue
-    rest = Hk.slice(rest, 2, rest.bytes.count).trimStart(" \t\n\r\x0b\x0c")
+    rest = Shell.slice(rest, 2, rest.bytes.count).trimStart(" \t\n\r\x0b\x0c")
     var ver = ""
     for (c in rest) {
       if (!isVersionChar.call(c)) break
@@ -94,7 +94,7 @@ var messageNeedsAuth = Fn.new {|body|
   for (i in 1...chunks.count) {
     var rest = chunks[i].trimStart(" \t\n\r\x0b\x0c")
     if (!rest.startsWith(":")) continue
-    rest = Hk.slice(rest, 1, rest.bytes.count).trimStart(" \t\n\r\x0b\x0c")
+    rest = Shell.slice(rest, 1, rest.bytes.count).trimStart(" \t\n\r\x0b\x0c")
     if (!rest.startsWith("\"")) continue
     var fields = rest.split("\"")
     if (fields.count < 3) continue
@@ -110,7 +110,7 @@ var messageNeedsAuth = Fn.new {|body|
 var apiGet = Fn.new {|url|
   var request = Fn.new {
     var out = capture.call("curl -s -w \"\\n\%{http_code}\" " + curlHeaders.call() + " \"" + url + "\"")
-    var lines = Hk.rtrim(out).split("\n")
+    var lines = Shell.rtrim(out).split("\n")
     var code = lines[-1]
     var numeric = code != "" && code.bytes.all {|b| b >= 48 && b <= 57 }
     if (lines.count > 1 && numeric) return [lines[0...-1].join("\n"), code]
@@ -135,9 +135,9 @@ var apiGet = Fn.new {|url|
 var latestRunId = Fn.new {
   info.call("Pobieranie listy ostatnich uruchomień workflow...")
   var out = apiGet.call(API_BASE + "/actions/runs?per_page=20")
-  var cmd = "echo " + Hk.q(out) +
+  var cmd = "echo " + Shell.q(out) +
       " | jq -r '.workflow_runs | map(select(.status==\"completed\" and .conclusion==\"success\")) | .[0].id // empty'"
-  var id = Hk.rtrim(capture.call(cmd))
+  var id = Shell.rtrim(capture.call(cmd))
   if (id == "") die.call("Nie znaleziono żadnego zakończonego sukcesem uruchomienia workflow w " + REPO)
   return id
 }
@@ -145,7 +145,7 @@ var latestRunId = Fn.new {
 var getArtifacts = Fn.new {|runId|
   info.call("Pobieranie listy artefaktów dla uruchomienia #" + runId + "...")
   var out = apiGet.call(API_BASE + "/actions/runs/" + runId + "/artifacts?per_page=100")
-  var cmd = "echo " + Hk.q(out) + """ | jq -r '.artifacts[] | "\(.id)\t\(.name)\t\(.size_in_bytes)\t\(.archive_download_url)"'"""
+  var cmd = "echo " + Shell.q(out) + """ | jq -r '.artifacts[] | "\(.id)\t\(.name)\t\(.size_in_bytes)\t\(.archive_download_url)"'"""
   var list = []
   for (line in capture.call(cmd).replace("\r", "\n").split("\n")) {
     var f = line.split("\t")
@@ -175,9 +175,9 @@ var humanSize = Fn.new {|bytes|
 var pickNumber = Fn.new {|list, prompt|
   while (true) {
     System.write(prompt)
-    var ans = Hk.readLine()
+    var ans = Shell.readLine()
     if (ans == null) die.call("Brak danych na wejściu.")
-    var n = Num.fromString(Hk.trim(ans))
+    var n = Num.fromString(Shell.trim(ans))
     if (n != null && n.isInteger && n >= 1 && n <= list.count) return list[n - 1]
   }
 }
@@ -199,7 +199,7 @@ var chooseArtifact = Fn.new {|matches|
 
 // ── pobieranie ──
 var containerName = Fn.new {|prefix|
-  return "%(prefix)-%(Hk.trim(Hk.capture("date +\%s")))-%(RANDOM.int(1000, 10000))"
+  return "%(prefix)-%(Shell.trim(Shell.capture("date +\%s")))-%(RANDOM.int(1000, 10000))"
 }
 var removeContainer = Fn.new {|name|
   info.call("Usuwam kontener podman: " + name)
@@ -221,7 +221,7 @@ var downloadViaContainer = Fn.new {|artifact, zipName|
   //-------------------------------------------------------------------
 
   // Uruchamia polecenie "na żywo" (np. QEMU), zwraca kod wyjścia
-  var ok = run.call("podman run --name %(name) -v \"%(WORKDIR)\":/work:Z docker.io/library/alpine:latest sh -c " + Hk.q(inner))
+  var ok = run.call("podman run --name %(name) -v \"%(WORKDIR)\":/work:Z docker.io/library/alpine:latest sh -c " + Shell.q(inner))
   removeContainer.call(name)
   return ok
 }
@@ -329,7 +329,7 @@ var downloadArtifact = Fn.new {|artifact|
   }
 
   var attempt = Fn.new {
-    Hk.run("rm -f " + Hk.quote(zipPath))
+    Shell.run("rm -f " + Shell.quote(zipPath))
     if (method == "aria2c_local") {
       return run.call("aria2c -x16 -s16 -k1M " + ariaAuth.call() + " --header=\"Accept: application/vnd.github+json\" " +
           "-o \"%(zipName)\" -d \"%(WORKDIR)\" \"%(artifact["url"])\"")
@@ -360,8 +360,8 @@ var downloadArtifact = Fn.new {|artifact|
 //-------------------------------------------------------------------
 var extractArchive = Fn.new {|path, dest|
   mkdirp.call(dest)
-  var l = Hk.lower(path)
-  var stem = Fn.new { Hk.slice(Hk.basename(path), 0, Hk.basename(path).bytes.count - 3) }
+  var l = Shell.lower(path)
+  var stem = Fn.new { Shell.slice(Shell.basename(path), 0, Shell.basename(path).bytes.count - 3) }
   var cmd = null
   if (l.endsWith(".zip")) {
     cmd = "unzip -o -q \"%(path)\" -d \"%(dest)\""
@@ -455,7 +455,7 @@ var runQemuInContainer = Fn.new {|iso|
   var inner = "dnf install -y qemu-kvm >/dev/null 2>&1 || " +
       "(apt-get update -qq && apt-get install -y -qq qemu-system-x86 >/dev/null 2>&1); " +
       "qemu-system-x86_64 -m 4096 -cdrom /iso/" + isoName + " -boot d -display gtk"
-  var ok = run.call("podman run --name %(name) -it %(kvm) -v \"%(isoDir)\":/iso:Z docker.io/library/fedora:latest bash -c " + Hk.q(inner))
+  var ok = run.call("podman run --name %(name) -it %(kvm) -v \"%(isoDir)\":/iso:Z docker.io/library/fedora:latest bash -c " + Shell.q(inner))
   // Kontener usuwany jawnie po zakończeniu pracy QEMU (niezależnie od wyniku)
   removeContainer.call(name)
   return ok
@@ -492,7 +492,7 @@ if (CURRENT_VERSION != null) {
 }
 
 var runId = latestRunId.call()
-var matches = getArtifacts.call(runId).where {|a| matchesHint.call(Hk.lower(a["name"])) }.toList
+var matches = getArtifacts.call(runId).where {|a| matchesHint.call(Shell.lower(a["name"])) }.toList
 var artifact = chooseArtifact.call(matches)
 
 var zipPath = downloadArtifact.call(artifact)
@@ -503,8 +503,8 @@ info.call("Uruchamianie obrazu: " + isoPath)
 if (!launchIso.call(isoPath)) warn.call("QEMU zakończyło pracę z błędem (lub zostało przerwane).")
 
 info.call("Sprzątanie plików tymczasowych...")
-Hk.run("rm -f " + Hk.quote(isoPath))
-Hk.run("rm -f " + Hk.quote(zipPath))
+Shell.run("rm -f " + Shell.quote(isoPath))
+Shell.run("rm -f " + Shell.quote(zipPath))
 capture.call("rm -rf \"%(WORKDIR)/extracted\"")
 info.call("Gotowe. Usunięto pobrany obraz ISO i pliki tymczasowe.")
 
