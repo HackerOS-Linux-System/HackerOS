@@ -114,6 +114,8 @@ jobs:
           bash /tmp/hackeros-packaging/wren/scripts/build-wren.sh --prefix /usr/local
           bash /tmp/hackeros-packaging/dirt/scripts/build-dirt.sh --prefix /usr/local
           dirt install
+          # moduły std leżą w src/; install.wren układa je pod `import "std/<moduł>"` (idempotentne)
+          wren wren_modules/std/install.wren
 
       - name: Budowanie ISO (wren build.wren --hwde)
         run: |
