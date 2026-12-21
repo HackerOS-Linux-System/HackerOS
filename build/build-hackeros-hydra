@@ -10,7 +10,8 @@
 // Struktura helpers/hydra/includes.chroot_after_packages/... trafia
 // więc finalnie pod config/includes.chroot_after_packages/..., czyli
 // dokładnie tam, gdzie live-build faktycznie szuka tych plików.
-import "../lib/hk" for Hk
+import "std/shell" for Shell
+import "std/hackeros" for HackerOS
 
 var src = "helpers/hydra"
 var target = "config"
@@ -21,7 +22,7 @@ var target = "config"
 // Czyścimy poprzednie buildy
 // Konfiguracja live-build z firmware i repo non-free-firmware
 // Budowa obrazu
-Hk.sh("mkdir -p " + Hk.quote(target))
-Hk.sh("cp -r " + Hk.quote(src + "/.") + " " + Hk.quote(target + "/"))
-Hk.sh(Hk.forkyLink)
-Hk.lbBuild()
+Shell.sh("mkdir -p " + Shell.quote(target))
+Shell.sh("cp -r " + Shell.quote(src + "/.") + " " + Shell.quote(target + "/"))
+Shell.sh(HackerOS.forkyLink)
+HackerOS.lbBuild()
