@@ -10,7 +10,8 @@
 // Tu - przed właściwym "lb build" - tylko sprawdzamy, czy to wszystko
 // faktycznie jest na miejscu, żeby nie zbudować po godzinie ISO bez
 // działającej sesji HWDE.
-import "../lib/hk" for Hk
+import "std/shell" for Shell
+import "std/hackeros" for HackerOS
 
 var INCLUDES = "config/includes.chroot_after_packages"
 var required = [
@@ -22,22 +23,22 @@ var required = [
   "config/hooks/normal/9990-hwde-no-lxqt.hook.chroot"
 ]
 for (path in required) {
-  if (!Hk.exists(path)) {
-    Hk.die("Błąd: brak wymaganego pliku edycji HWDE: " + path +
+  if (!Shell.exists(path)) {
+    Shell.die("Błąd: brak wymaganego pliku edycji HWDE: " + path +
            " (czy build.wren został uruchomiony z --hwde?)\n")
   }
 }
 
 // labwc MUSI być na liście pakietów (to jedyny kompozytor tej edycji).
-if (!Hk.run("grep -qE '^[[:space:]]*labwc[[:space:]]*$' config/package-lists/hwde.list.chroot")) {
-  Hk.die("Błąd: config/package-lists/hwde.list.chroot nie zawiera pakietu labwc\n")
+if (!Shell.run("grep -qE '^[[:space:]]*labwc[[:space:]]*$' config/package-lists/hwde.list.chroot")) {
+  Shell.die("Błąd: config/package-lists/hwde.list.chroot nie zawiera pakietu labwc\n")
 }
 
 // Ostrzeżenie (nie błąd), gdyby KDE Plasma jednak została na liście Official.
-if (Hk.exists("config/package-lists/live.list.chroot") &&
-    Hk.run("grep -qE '^[[:space:]]*(plasma-desktop|kde-plasma-desktop|plasma-workspace)[[:space:]]*(#.*)?$' " +
+if (Shell.exists("config/package-lists/live.list.chroot") &&
+    Shell.run("grep -qE '^[[:space:]]*(plasma-desktop|kde-plasma-desktop|plasma-workspace)[[:space:]]*(#.*)?$' " +
            "config/package-lists/live.list.chroot")) {
-  Hk.err("Ostrzeżenie: live.list.chroot nadal zawiera KDE Plasma - ISO będzie miało oba środowiska\n")
+  Shell.err("Ostrzeżenie: live.list.chroot nadal zawiera KDE Plasma - ISO będzie miało oba środowiska\n")
 }
 
 // Debootstrap nie zna jeszcze "forky" jako takiego - podpinamy go pod skrypt "sid"
@@ -49,6 +50,6 @@ if (Hk.exists("config/package-lists/live.list.chroot") &&
 // gnupg potrzebny już po debootstrapie (import kluczy config/archives/*)
 
 // Budowa obrazu
-Hk.sh("chmod +x " + Hk.quote(INCLUDES + "/usr/bin/hwde") + " " + Hk.quote(INCLUDES + "/usr/bin/hwde-session"))
-Hk.sh(Hk.forkyLink)
-Hk.lbBuild()
+Shell.sh("chmod +x " + Shell.quote(INCLUDES + "/usr/bin/hwde") + " " + Shell.quote(INCLUDES + "/usr/bin/hwde-session"))
+Shell.sh(HackerOS.forkyLink)
+HackerOS.lbBuild()
