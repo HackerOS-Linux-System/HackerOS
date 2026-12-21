@@ -1,5 +1,6 @@
 #!/usr/bin/env wren
-import "../lib/hk" for Hk
+import "std/shell" for Shell
+import "std/hackeros" for HackerOS
 
 // Debootstrap nie zna jeszcze "forky" jako takiego - podpinamy go pod skrypt "sid"
 // Czyścimy poprzednie buildy
@@ -16,5 +17,5 @@ import "../lib/hk" for Hk
 // directory". Dograjmy gnupg już na etapie debootstrapu.
 
 // Budowa obrazu
-Hk.sh(Hk.forkyLink)
-Hk.lbBuild()
+Shell.sh(HackerOS.forkyLink)
+HackerOS.lbBuild()
