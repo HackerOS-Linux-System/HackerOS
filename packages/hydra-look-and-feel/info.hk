@@ -1,0 +1,18 @@
+[metadata]
+-> name    => hydra
+-> version => 1.0.0
+-> authors => HackerOS Team
+-> license => see upstream
+-> tags    => "hackeros"
+
+[description]
+-> summary => Hydra look-and-feel
+
+[specs]
+-> arch => any
+
+[sandbox]
+-> disabled => true
+
+[recipe]
+-> unavailable => "brak źródła (tak samo było w hacker unpack)"
