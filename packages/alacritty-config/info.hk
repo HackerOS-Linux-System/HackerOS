@@ -1,0 +1,18 @@
+[metadata]
+-> name    => alacritty-config
+-> version => 1.0.0
+-> authors => HackerOS Team
+-> license => see upstream
+-> tags    => "config"
+
+[description]
+-> summary => Konfiguracja Alacritty z HackerOS
+
+[specs]
+-> arch => any
+
+[sandbox]
+-> disabled => true
+
+[recipe]
+-> config.a => "/usr/share/HackerOS/Archived/alacritty.toml ~/.config/alacritty/alacritty.toml"
