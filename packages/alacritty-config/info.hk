@@ -2,11 +2,12 @@
 -> name    => alacritty-config
 -> version => 1.0.0
 -> authors => HackerOS Team
--> license => see upstream
--> tags    => "config"
+-> license => GPL-3.0
+-> tags    => "config, alacritty, terminal"
 
 [description]
 -> summary => Konfiguracja Alacritty z HackerOS
+-> long    => Kopiuje alacritty.toml z HackerOS do ~/.config/alacritty, nie nadpisując istniejącej konfiguracji.
 
 [specs]
 -> arch => any
@@ -15,4 +16,5 @@
 -> disabled => true
 
 [recipe]
+-> distro => "hackeros"
 -> config.a => "/usr/share/HackerOS/Archived/alacritty.toml ~/.config/alacritty/alacritty.toml"
