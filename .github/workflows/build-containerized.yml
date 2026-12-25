@@ -1,1 +1,133 @@
+name: Build HackerOS (Containerized)
 
+on:
+  workflow_dispatch:
+    inputs:
+      tools_source:
+        description: "isolator i hco: ze źródeł albo z GitHub Releases (brak assetu = budowa ze źródeł)"
+        type: choice
+        default: source
+        options: [source, latest-release]
+      bootc_ref:
+        description: "Tag bootc (puste = najnowszy)"
+        type: string
+        default: ""
+      push:
+        description: "Wypchnąć obraz do ghcr.io"
+        type: boolean
+        default: false
+
+concurrency:
+  group: build-containerized-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    env:
+      SPEC: helpers/containerized/config.hk
+      TOOLS_SOURCE: ${{ inputs.tools_source }}
+      BOOTC_REF: ${{ inputs.bootc_ref }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Pakiety hosta
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential g++ git curl ca-certificates libseccomp-dev podman
+
+      - name: Toolchain H# + bit
+        run: |
+          set -euo pipefail
+          bin="$HOME/hackeros-bin"; mkdir -p "$bin"
+          for pair in H-Sharp:hsharp bit:bit; do
+            curl -fsSL --retry 5 --retry-delay 3 -o "$bin/${pair#*:}" \
+              "https://github.com/HackerOS-Linux-System/${pair%:*}/releases/latest/download/${pair#*:}"
+            chmod +x "$bin/${pair#*:}"
+          done
+          ln -sf hsharp "$bin/h#"
+          echo "$bin" >> "$GITHUB_PATH"
+          git clone --depth 1 https://github.com/HackerOS-Linux-System/H-Sharp.git "$RUNNER_TEMP/H-Sharp"
+          sudo mkdir -p "/usr/lib/HackerOS/H#"
+          sudo cp -a "$RUNNER_TEMP/H-Sharp/std" "/usr/lib/HackerOS/H#/std"
+
+      - name: Wren (dla wrappera ipm w obrazie)
+        run: |
+          git clone --depth 1 https://github.com/HackerOS-Linux-System/packaging.git "$RUNNER_TEMP/packaging"
+          sh "$RUNNER_TEMP/packaging/wren/scripts/build-wren.sh" --prefix /usr/local
+
+      - name: isolator, isolator-builder, hco
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/tools"; mkdir -p "$out"
+          org=https://github.com/HackerOS-Linux-System
+          git clone --depth 1 "$org/Isolator.git" "$RUNNER_TEMP/Isolator"
+          fetch() { # repo asset
+            [ "$TOOLS_SOURCE" = latest-release ] &&
+              curl -fsSL --retry 3 -o "$out/$2" "$org/$1/releases/latest/download/$2" &&
+              chmod +x "$out/$2"
+          }
+          if ! { fetch Isolator isolator && fetch Isolator isolator-builder; }; then
+            # człon "store" (GUI, GTK) może się nie zbudować; do obrazu nie jest
+            # potrzebny, a obecność potrzebnych binarek sprawdzamy niżej
+            (cd "$RUNNER_TEMP/Isolator" && bit build) || echo "::warning::nie wszystkie człony Isolatora się zbudowały"
+            for n in isolator isolator-builder; do
+              install -m755 "$RUNNER_TEMP/Isolator/cache/build/$n/release/$n" "$out/$n"
+            done
+          fi
+          if ! fetch HackerOS-Containers hco; then
+            git clone --depth 1 "$org/HackerOS-Containers.git" "$RUNNER_TEMP/hco"
+            (cd "$RUNNER_TEMP/hco" && bit build)
+            install -m755 "$RUNNER_TEMP/hco/cache/build/release/hco" "$out/hco"
+          fi
+          "$out/isolator" --version
+
+      - name: Pliki dokładane do obrazu (ipm, wren)
+        run: |
+          inc=helpers/containerized/config/includes.chroot/usr/bin
+          mkdir -p "$inc"
+          install -m755 "$RUNNER_TEMP/Isolator/wrappers/ipm" "$inc/ipm"
+          install -m755 /usr/local/bin/wren "$inc/wren"
+
+      - name: Budowa rootfs (isolator-builder w debian:testing)
+        run: |
+          set -euo pipefail
+          sudo mkdir -p /mnt/out
+          sudo podman run --rm --privileged --network host \
+            -v "$PWD:/src:ro" -v "$RUNNER_TEMP/tools:/tools:ro" -v /mnt/out:/out \
+            -e BOOTC_REF -e SPEC \
+            docker.io/library/debian:testing sh -euc '
+              apt-get update -qq
+              apt-get install -y --no-install-recommends debootstrap ca-certificates
+              export PATH=/tools:$PATH
+              cp -a /src/helpers/containerized /tmp/spec
+              [ -z "$BOOTC_REF" ] || sed -i "/^-> version/a -> bootc_ref => $BOOTC_REF" /tmp/spec/config.hk
+              isolator-builder build /tmp/spec/config.hk --out /out
+            '
+
+      - name: Obraz OCI + bootc lint
+        run: |
+          set -euo pipefail
+          sudo podman build -t hackeros-containerized:latest /mnt/out
+          sudo podman run --rm hackeros-containerized:latest bootc container lint
+          sudo podman run --rm hackeros-containerized:latest sh -c \
+            'cat /config.json; isolator --version; ! command -v apt && ! command -v dpkg'
+
+      - name: Push do ghcr.io
+        if: ${{ inputs.push }}
+        env:
+          TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          img="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/hackeros-containerized"
+          echo "$TOKEN" | sudo podman login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          for tag in latest "$(date -u +%Y%m%d)"; do
+            sudo podman tag hackeros-containerized:latest "$img:$tag"
+            sudo podman push "$img:$tag"
+          done
