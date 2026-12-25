@@ -1,12 +1,13 @@
 [metadata]
--> name    => hydra
+-> name    => hydra-look-and-feel
 -> version => 1.0.0
 -> authors => HackerOS Team
--> license => see upstream
--> tags    => "hackeros"
+-> license => GPL-3.0
+-> tags    => "theme, plasma, kde, hydra, hackeros"
 
 [description]
--> summary => Hydra look-and-feel
+-> summary => Hydra — motyw KDE Plasma z HackerOS
+-> long    => Motyw z edycji Hydra: wygląd Plasmy Dr460nized, Kvantum, dekoracje okien, ikony BeautyLine, kursory Sweet, tapeta Malefor, układ paneli i motyw SDDM. Pliki użytkownika są kopiowane przed podmianą, a hpm remove przywraca poprzedni stan.
 
 [specs]
 -> arch => any
@@ -15,4 +16,45 @@
 -> disabled => true
 
 [recipe]
--> unavailable => "brak źródła (tak samo było w hacker unpack)"
+-> requires => "plasmashell"
+-> git.a => "https://github.com/HackerOS-Linux-System/HackerOS.git v5.1 helpers/hydra/includes.chroot_after_packages files"
+-> apt => "qt6-style-kvantum, fonts-firacode"
+-> dnf => "kvantum, fira-code-fonts, mozilla-fira-sans-fonts"
+-> extract.a => "files/usr/share/icons.tar.gz unpacked"
+-> tree.a => "files/usr/share/plasma/look-and-feel/Dr460nized ~/.local/share/plasma/look-and-feel/Dr460nized"
+-> tree.b => "files/usr/share/plasma/desktoptheme/Dr460nized ~/.local/share/plasma/desktoptheme/Dr460nized"
+-> tree.c => "files/usr/share/plasma/desktoptheme/Dr460nized-Candy ~/.local/share/plasma/desktoptheme/Dr460nized-Candy"
+-> tree.d => "files/usr/share/plasma/layout-templates/org.garuda.desktop.defaultDock ~/.local/share/plasma/layout-templates/org.garuda.desktop.defaultDock"
+-> tree.e => "files/usr/share/plasma/layout-templates/org.garuda.desktop.defaultPanel ~/.local/share/plasma/layout-templates/org.garuda.desktop.defaultPanel"
+-> tree.f => "files/usr/share/Kvantum/Dr460nized ~/.config/Kvantum/Dr460nized"
+-> tree.g => "files/usr/share/aurorae/themes/Dr460nized-Rounded ~/.local/share/aurorae/themes/Dr460nized-Rounded"
+-> tree.h => "files/usr/share/wallpapers/Malefor ~/.local/share/wallpapers/Malefor"
+-> tree.i => "unpacked/icons/BeautyLine ~/.local/share/icons/BeautyLine"
+-> tree.j => "unpacked/icons/Sweet-cursors ~/.local/share/icons/Sweet-cursors"
+-> tree.k => "unpacked/icons/garuda ~/.local/share/icons/garuda"
+-> replace.a => "files/etc/skel/.config/kdeglobals ~/.config/kdeglobals"
+-> replace.b => "files/etc/skel/.config/plasmarc ~/.config/plasmarc"
+-> replace.c => "files/etc/skel/.config/kscreenlockerrc ~/.config/kscreenlockerrc"
+-> replace.d => "files/etc/skel/.config/Kvantum/kvantum.kvconfig ~/.config/Kvantum/kvantum.kvconfig"
+-> replace.e => "files/etc/skel/.config/plasma-org.kde.plasma.desktop-appletsrc ~/.config/plasma-org.kde.plasma.desktop-appletsrc"
+-> replace.f => "files/etc/skel/.config/gtk-3.0/settings.ini ~/.config/gtk-3.0/settings.ini"
+-> replace.g => "files/etc/skel/.config/gtk-3.0/gtk.css ~/.config/gtk-3.0/gtk.css"
+-> replace.h => "files/etc/skel/.config/gtk-3.0/colors.css ~/.config/gtk-3.0/colors.css"
+-> replace.i => "files/etc/skel/.config/gtk-4.0/settings.ini ~/.config/gtk-4.0/settings.ini"
+-> replace.j => "files/etc/skel/.config/gtk-4.0/gtk.css ~/.config/gtk-4.0/gtk.css"
+-> replace.k => "files/etc/skel/.config/gtk-4.0/colors.css ~/.config/gtk-4.0/colors.css"
+-> replace.l => "files/etc/skel/.icons/default/index.theme ~/.icons/default/index.theme"
+-> kconfig.a => "~/.config/kwinrc org.kde.kdecoration2 library org.kde.kwin.aurorae"
+-> kconfig.b => "~/.config/kwinrc org.kde.kdecoration2 theme __aurorae__svg__Dr460nized-Rounded"
+-> kconfig.c => "~/.config/kwinrc org.kde.kdecoration2 BorderSizeAuto false"
+-> kconfig.d => "~/.config/kwinrc org.kde.kdecoration2 ButtonsOnLeft XAI"
+-> kconfig.e => "~/.config/kwinrc org.kde.kdecoration2 ButtonsOnRight"
+-> kconfig.f => "~/.config/kwinrc Plugins blurEnabled true"
+-> kconfig.g => "~/.config/kwinrc Plugins wobblywindowsEnabled true"
+-> kconfig.h => "~/.config/kcminputrc Mouse cursorTheme Sweet-cursors"
+-> kconfig.i => "~/.config/kscreenlockerrc Greeter/Wallpaper/org.kde.image/General Image file://~/.local/share/wallpapers/Malefor/contents/images/3840x1920.jpg"
+-> kconfig.j => "~/.config/plasma-org.kde.plasma.desktop-appletsrc Containments/1 wallpaperplugin org.kde.image"
+-> kconfig.k => "~/.config/plasma-org.kde.plasma.desktop-appletsrc Containments/1/Wallpaper/org.kde.image/General Image file://~/.local/share/wallpapers/Malefor/contents/images/3840x1920.jpg"
+-> sddm.a => "files/usr/share/sddm/themes/Dr460nized Dr460nized"
+-> sddm_theme => "Dr460nized"
+-> note => "Wyloguj się i zaloguj ponownie, aby motyw zadziałał w całości. Cofnięcie: hpm remove hydra-look-and-feel"
