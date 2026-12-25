@@ -1,0 +1,14 @@
+systemd
+systemd-sysv
+systemd-resolved
+udev
+dbus
+sudo
+network-manager
+ca-certificates
+curl
+iproute2
+iptables
+util-linux
+e2fsprogs
+dosfstools
