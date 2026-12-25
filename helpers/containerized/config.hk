@@ -1,1 +1,27 @@
+[metadata]
+-> name => HackerOS Containerized
 
+[distro]
+-> name   => hackeros-containerized
+-> base   => debian
+-> suite  => forky
+
+[kernel]
+-> package => linux-image-amd64
+
+[system]
+-> immutable       => true
+-> bootc           => true
+-> layout          => hackeros
+-> package_manager => none
+-> edition         => Containerized
+-> version         => 5.2
+
+[policy]
+-> require_checksum           => true
+-> allow_system_containers    => false
+-> allow_desktop_environments => false
+
+[output]
+-> format   => oci
+-> hostname => hackeros
