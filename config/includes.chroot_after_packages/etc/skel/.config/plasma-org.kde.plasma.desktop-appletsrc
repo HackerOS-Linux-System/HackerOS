@@ -57,7 +57,8 @@ DialogHeight=540
 DialogWidth=720
 
 [Containments][2][Applets][3][Configuration][General]
-favoritesPortedToKAstats=true
+favorites=preferred://browser,org.kde.dolphin.desktop,Alacritty.desktop,systemsettings.desktop,org.gnome.Software.desktop,org.kde.kate.desktop
+icon=/usr/share/pixmaps/HackerOS.svg
 
 [Containments][2][Applets][4]
 immutability=1
