@@ -1,0 +1,15 @@
+{
+    "KPlugin": {
+        "Authors": [
+            {
+                "Name": "HackerOS Team"
+            }
+        ],
+        "Id": "HackerOS",
+        "Name": "HackerOS",
+        "Description": "Ciemne, polprzezroczyste szklo dla HackerOS",
+        "License": "GPL-3.0",
+        "Version": "1.0"
+    },
+    "X-Plasma-API-Minimum-Version": "6.0"
+}
