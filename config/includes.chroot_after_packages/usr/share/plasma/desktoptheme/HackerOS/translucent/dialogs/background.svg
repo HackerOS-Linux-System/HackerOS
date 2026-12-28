@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="420" height="360">
+<defs><style type="text/css" id="current-color-scheme">.ColorScheme-Background{color:#161c26;}</style><radialGradient id="gc" gradientUnits="userSpaceOnUse" cx="40" cy="40" r="40"><stop offset="0.375" stop-opacity="0"/><stop offset="0.4" stop-opacity="0.36"/><stop offset="0.7" stop-opacity="0.108"/><stop offset="1" stop-opacity="0"/></radialGradient><linearGradient id="gtop" gradientUnits="userSpaceOnUse" x1="0" y1="24" x2="0" y2="0"><stop offset="0" stop-opacity="0.36"/><stop offset="0.5" stop-opacity="0.108"/><stop offset="1" stop-opacity="0"/></linearGradient><linearGradient id="gbottom" gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="0" y2="24"><stop offset="0" stop-opacity="0.36"/><stop offset="0.5" stop-opacity="0.108"/><stop offset="1" stop-opacity="0"/></linearGradient><linearGradient id="gleft" gradientUnits="userSpaceOnUse" x1="24" y1="0" x2="0" y2="0"><stop offset="0" stop-opacity="0.36"/><stop offset="0.5" stop-opacity="0.108"/><stop offset="1" stop-opacity="0"/></linearGradient><linearGradient id="gright" gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="24" y2="0"><stop offset="0" stop-opacity="0.36"/><stop offset="0.5" stop-opacity="0.108"/><stop offset="1" stop-opacity="0"/></linearGradient></defs>
+<g id="topleft" transform="translate(0,0)"><g transform="rotate(0,8.0,8.0)"><path d="M1,16A15,15 0 0 1 16,1V16Z" class="ColorScheme-Background" fill="currentColor" fill-opacity="0.82"/><path d="M0,16A16,16 0 0 1 16,0V1A15,15 0 0 0 1,16Z" fill="#3daee9" fill-opacity="0.55"/></g></g>
+<g id="top" transform="translate(16,0)"><path d="M0,1H32V16H0Z" class="ColorScheme-Background" fill="currentColor" fill-opacity="0.82"/><path d="M0,0H32V1H0Z" fill="#3daee9" fill-opacity="0.55"/></g>
+<g id="topright" transform="translate(48,0)"><g transform="rotate(90,8.0,8.0)"><path d="M1,16A15,15 0 0 1 16,1V16Z" class="ColorScheme-Background" fill="currentColor" fill-opacity="0.82"/><path d="M0,16A16,16 0 0 1 16,0V1A15,15 0 0 0 1,16Z" fill="#3daee9" fill-opacity="0.55"/></g></g>
+<g id="left" transform="translate(0,16)"><path d="M1,0H16V32H1Z" class="ColorScheme-Background" fill="currentColor" fill-opacity="0.82"/><path d="M0,0H1V32H0Z" fill="#ffffff" fill-opacity="0.14"/></g>
+<g id="center" transform="translate(16,16)"><rect width="32" height="32" class="ColorScheme-Background" fill="currentColor" fill-opacity="0.82"/></g>
+<g id="right" transform="translate(48,16)"><path d="M0,0H15V32H0Z" class="ColorScheme-Background" fill="currentColor" fill-opacity="0.82"/><path d="M15,0H16V32H15Z" fill="#ffffff" fill-opacity="0.14"/></g>
+<g id="bottomleft" transform="translate(0,48)"><g transform="rotate(270,8.0,8.0)"><path d="M1,16A15,15 0 0 1 16,1V16Z" class="ColorScheme-Background" fill="currentColor" fill-opacity="0.82"/><path d="M0,16A16,16 0 0 1 16,0V1A15,15 0 0 0 1,16Z" fill="#ffffff" fill-opacity="0.14"/></g></g>
+<g id="bottom" transform="translate(16,48)"><path d="M0,0H32V15H0Z" class="ColorScheme-Background" fill="currentColor" fill-opacity="0.82"/><path d="M0,15H32V16H0Z" fill="#ffffff" fill-opacity="0.14"/></g>
+<g id="bottomright" transform="translate(48,48)"><g transform="rotate(180,8.0,8.0)"><path d="M1,16A15,15 0 0 1 16,1V16Z" class="ColorScheme-Background" fill="currentColor" fill-opacity="0.82"/><path d="M0,16A16,16 0 0 1 16,0V1A15,15 0 0 0 1,16Z" fill="#ffffff" fill-opacity="0.14"/></g></g>
+<g transform="translate(0,80)"><g id="mask-topleft" transform="translate(0,0)"><path transform="rotate(0,8.0,8.0)" d="M0,16A16,16 0 0 1 16,0V16Z" fill="#000"/></g>
+<g id="mask-top" transform="translate(16,0)"><rect width="32" height="16" fill="#000"/></g>
+<g id="mask-topright" transform="translate(48,0)"><path transform="rotate(90,8.0,8.0)" d="M0,16A16,16 0 0 1 16,0V16Z" fill="#000"/></g>
+<g id="mask-left" transform="translate(0,16)"><rect width="16" height="32" fill="#000"/></g>
+<g id="mask-center" transform="translate(16,16)"><rect width="32" height="32" fill="#000"/></g>
+<g id="mask-right" transform="translate(48,16)"><rect width="16" height="32" fill="#000"/></g>
+<g id="mask-bottomleft" transform="translate(0,48)"><path transform="rotate(270,8.0,8.0)" d="M0,16A16,16 0 0 1 16,0V16Z" fill="#000"/></g>
+<g id="mask-bottom" transform="translate(16,48)"><rect width="32" height="16" fill="#000"/></g>
+<g id="mask-bottomright" transform="translate(48,48)"><path transform="rotate(180,8.0,8.0)" d="M0,16A16,16 0 0 1 16,0V16Z" fill="#000"/></g>
+</g>
+<g id="shadow-topleft" transform="translate(0,200)"><path transform="rotate(0,20.0,20.0)" d="M0,0H40V40H0Z" fill="url(#gc)"/></g>
+<g id="shadow-top" transform="translate(40,200)"><rect width="32" height="24" fill="url(#gtop)"/></g>
+<g id="shadow-topright" transform="translate(72,200)"><path transform="rotate(90,20.0,20.0)" d="M0,0H40V40H0Z" fill="url(#gc)"/></g>
+<g id="shadow-left" transform="translate(0,240)"><rect width="24" height="32" fill="url(#gleft)"/></g>
+<g id="shadow-right" transform="translate(88,240)"><rect width="24" height="32" fill="url(#gright)"/></g>
+<g id="shadow-bottomleft" transform="translate(0,272)"><path transform="rotate(270,20.0,20.0)" d="M0,0H40V40H0Z" fill="url(#gc)"/></g>
+<g id="shadow-bottom" transform="translate(40,288)"><rect width="32" height="24" fill="url(#gbottom)"/></g>
+<g id="shadow-bottomright" transform="translate(72,272)"><path transform="rotate(180,20.0,20.0)" d="M0,0H40V40H0Z" fill="url(#gc)"/></g>
+<g id="shadow-center" transform="translate(40,240)"><rect width="32" height="32" fill-opacity="0"/></g>
+<rect id="shadow-hint-top-margin" x="200" y="0" width="24" height="24" fill-opacity="0"/>
+<rect id="shadow-hint-bottom-margin" x="230" y="0" width="24" height="24" fill-opacity="0"/>
+<rect id="shadow-hint-left-margin" x="260" y="0" width="24" height="24" fill-opacity="0"/>
+<rect id="shadow-hint-right-margin" x="290" y="0" width="24" height="24" fill-opacity="0"/>
+<rect id="hint-top-margin" x="100" y="0" width="8" height="8" fill-opacity="0"/>
+<rect id="hint-bottom-margin" x="120" y="0" width="8" height="8" fill-opacity="0"/>
+<rect id="hint-left-margin" x="140" y="0" width="8" height="8" fill-opacity="0"/>
+<rect id="hint-right-margin" x="160" y="0" width="8" height="8" fill-opacity="0"/>
+</svg>
