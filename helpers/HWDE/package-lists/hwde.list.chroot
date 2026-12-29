@@ -9,6 +9,10 @@
 
 # --- kompozytor ---
 labwc
+# akceleracja 3D (Mesa) - bez niej labwc rysuje programowo i mocno laguje
+libgl1-mesa-dri
+libegl-mesa0
+libgbm1
 xwayland
 
 # --- wymagane/zalecane przez HWDE (README: "Wymagania") ---
