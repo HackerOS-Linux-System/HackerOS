@@ -1,10 +1,9 @@
 #!/usr/bin/hl
 
-/// motd — HackerOS Message of the Day
+\\\ motd — HackerOS Message of the Day
 
-using <gen 1>
 
-;; MC — wyjdz jesli subshell Midnight Commander
+\\ MC — wyjdz jesli subshell Midnight Commander
 > bash -c 'test -n "${MC_SID:-}"'
 ? ok
     > exit 0
@@ -19,7 +18,7 @@ done
     > exit 0
 done
 
-;; Wybierz losowy tip
+\\ Wybierz losowy tip
 >> bash -c "ls /usr/lib/HackerOS/motd/*.md 2>/dev/null | shuf -n 1" |> @TIP_FILE
 
 > test -z "@TIP_FILE"
@@ -31,10 +30,10 @@ done
     > exit 0
 done
 
-;; Wariant dystrybucji
+\\ Wariant dystrybucji
 >> bash -c "grep '^Variant=' /etc/xdg/kcm-about-distrorc 2>/dev/null | cut -d= -f2-" |> @DISTRO_VARIANT
 
-;; Plik tymczasowy z podstawionym VARIANT
+\\ Plik tymczasowy z podstawionym VARIANT
 >> mktemp |> @TMP_FILE
 
 ::exists @TEMPLATE
@@ -45,8 +44,8 @@ done
     >> bash -c "touch '@TMP_FILE'"
 done
 
-;; Pipeline: wstaw TIP, zamien tyldy na newline, wyswietl przez glow
-;; Dwa oddzielne -e zamiast bloku { } — unikamy { } w lekserze HL
+\\ Pipeline: wstaw TIP, zamien tyldy na newline, wyswietl przez glow
+\\ Dwa oddzielne -e zamiast bloku { } — unikamy { } w lekserze HL
 >> bash -c "sed -e '/%TIP%/r @TIP_FILE' -e '/%TIP%/d' '@TMP_FILE' | tr '~' '\n' | /usr/bin/glow -s '@THEME' -w 78 -"
 
 > rm -f @TMP_FILE
