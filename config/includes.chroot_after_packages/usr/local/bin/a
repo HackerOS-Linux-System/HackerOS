@@ -1,10 +1,9 @@
 #!/usr/bin/hl
 
-using <gen 2>
 
 % SCRIPTS_BIN = /usr/share/HackerOS/Scripts/Bin
 
-;; ── Help ──────────────────────────────────────────────────────────────────────
+\\ ── Help ──────────────────────────────────────────────────────────────────────
 > test "@arg0" = "--help"
 ? ok
     ::nl
@@ -25,7 +24,7 @@ done
     > exit 0
 done
 
-;; ── Tylko system ──────────────────────────────────────────────────────────────
+\\ ── Tylko system ──────────────────────────────────────────────────────────────
 > test "@arg0" = "--only-system"
 ? ok
     ~> Uruchamianie aktualizacji skryptow HackerOS...
@@ -49,13 +48,13 @@ done
     > exit 0
 done
 
-;; ── Pelna aktualizacja ────────────────────────────────────────────────────────
+\\ ── Pelna aktualizacja ────────────────────────────────────────────────────────
 > test "@argc" = "0"
 ? ok
     ~> Uruchamianie pelnej aktualizacji...
     ::nl
 
-    ;; [1/3] apt
+    \\ [1/3] apt
     ~> [1/3] Aktualizacja apt...
     ^> apt update
     ? ok
@@ -71,7 +70,7 @@ done
         ::red Blad apt update — kontynuuje...
     done
 
-    ;; [2/3] flatpak
+    \\ [2/3] flatpak
     ~> [2/3] Aktualizacja flatpak...
     > flatpak update -y
     ? ok
@@ -81,7 +80,7 @@ done
         ::yellow flatpak — blad lub niedostepny
     done
 
-    ;; [3/3] HackerOS scripts
+    \\ [3/3] HackerOS scripts
     ~> [3/3] Aktualizacja skryptow HackerOS...
     % UPD = @SCRIPTS_BIN/update-hackeros.hl
     ::exists @UPD
